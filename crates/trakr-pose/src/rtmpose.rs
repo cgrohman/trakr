@@ -80,8 +80,14 @@ impl RtmPose {
         })
     }
 
-    fn detect_person(&self, rgb: &[u8], width: u32, height: u32) -> Option<[f32; 4]> {
-        let det_mutex = self.detector.as_ref()?;
+    fn detect_person(
+        &self,
+        detector: &Mutex<Session>,
+        rgb: &[u8],
+        width: u32,
+        height: u32,
+    ) -> Result<Option<[f32; 4]>> {
+        let failed = |e: ort::Error| PoseError::Inference(format!("person detector: {e}"));
         let (w, h) = (width as usize, height as usize);
         let scale = (DET_SIZE as f32 / w as f32).min(DET_SIZE as f32 / h as f32);
         let new_w = ((w as f32 * scale) as usize).clamp(1, DET_SIZE);
@@ -108,12 +114,13 @@ impl RtmPose {
             }
         }
 
-        let mut session = det_mutex.lock().unwrap_or_else(|e| e.into_inner());
+        let mut session = detector.lock().unwrap_or_else(|e| e.into_inner());
         let tensor =
-            TensorRef::from_array_view(([1usize, 3, DET_SIZE, DET_SIZE], input.as_slice())).ok()?;
-        let outputs = session.run(ort::inputs![tensor]).ok()?;
+            TensorRef::from_array_view(([1usize, 3, DET_SIZE, DET_SIZE], input.as_slice()))
+                .map_err(failed)?;
+        let outputs = session.run(ort::inputs![tensor]).map_err(failed)?;
         // MMDeploy YOLOX end2end.onnx outputs: dets [1, N, 5] (x1,y1,x2,y2,score) + labels [1, N] (class 0 = person)
-        let (dets_shape, dets) = outputs[0].try_extract_tensor::<f32>().ok()?;
+        let (dets_shape, dets) = outputs[0].try_extract_tensor::<f32>().map_err(failed)?;
         let labels = (outputs.len() > 1)
             .then(|| {
                 outputs[1]
@@ -126,7 +133,9 @@ impl RtmPose {
         let n = if dets_shape.len() == 3 {
             dets_shape[1] as usize
         } else {
-            return None;
+            return Err(PoseError::Inference(format!(
+                "person detector: unexpected output shape {dets_shape:?}"
+            )));
         };
         let mut best: Option<(f32, [f32; 4])> = None;
         for i in 0..n {
@@ -153,7 +162,7 @@ impl RtmPose {
                 best = Some((rank, [x1, y1, x2, y2]));
             }
         }
-        best.map(|(_, b)| b)
+        Ok(best.map(|(_, b)| b))
     }
 }
 
@@ -183,14 +192,14 @@ impl PoseEstimator for RtmPose {
             )));
         }
 
-        let bbox = match hint_bbox {
-            Some(bbox) => bbox,
-            // Without a detector, assume someone fills the picture.
-            None if self.detector.is_none() => [0.0, 0.0, width as f32, height as f32],
-            None => match self.detect_person(rgb, width, height) {
+        let bbox = match (hint_bbox, &self.detector) {
+            (Some(bbox), _) => bbox,
+            (None, Some(detector)) => match self.detect_person(detector, rgb, width, height)? {
                 Some(bbox) => bbox,
                 None => return Ok(None),
             },
+            // Without a detector, assume someone fills the picture.
+            (None, None) => [0.0, 0.0, width as f32, height as f32],
         };
 
         let (center_x, center_y, scale_w, scale_h) = bbox_to_center_scale(bbox);
