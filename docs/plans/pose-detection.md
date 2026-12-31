@@ -1,6 +1,9 @@
 # Plan: swing capture and pose detection
 
-Status: proposed, nothing implemented. Written 2026-12-29 against `8e4459d` (v0.2.1).
+Status, 2026-12-31: the live viewer and live pose with one-view metrics are built
+(milestone 2), ahead of milestones 0 and 1. Not started: recording and replay, the
+10 test swings per arrangement, event detection, pro comparison, and turn. So pose
+accuracy on real swings is still unknown. Written 2026-12-29 against `8e4459d`.
 
 ## Goal
 
@@ -27,6 +30,16 @@ launch monitor bridge stays as it is; it just won't have camera features.
 | PS4 camera has no working manual exposure through Linux's standard controls: only modes 0 and 2 are offered, and `exposure_time_absolute` is refused in both. Its sensor registers may be another way in | Measured |
 | Webcam first, then PS4: both run at full rate. PS4 first: Linux refuses the webcam at every resolution (USB bandwidth), so trakr pauses the PS4 camera while a webcam starts | 5 of 5 starts and 8 of 8 refusals on ports 1-8 and 2-4 |
 | Closing the webcam while the PS4 camera streams leaves it running, and it then locked up until replugged. trakr now pauses the PS4 camera for that too, and turns cameras off in order when it quits | Refused release seen 7 of 7 times, followed by a lockup; verified fixed on the real pair across repeated start/mode-switch/stop cycles and SIGINT/SIGTERM shutdowns (0 kernel warnings) |
+
+Pose model input, measured on 300 full-body people from COCO val2017 (still photos,
+not swings), tracking from the previous pose as live video does. Wrist error is a
+share of body height:
+
+| Input | Wrist error | Mean OKS |
+|---|---|---|
+| BGR, 1.35 tracking margin (as first built) | 2.13% | 0.934 |
+| RGB, 1.35 | 1.80% | 0.939 |
+| RGB, 1.1 (now) | 1.69% | 0.945 |
 
 Not yet known: pose accuracy on real swings from this camera and motion blur at
 garage light levels.

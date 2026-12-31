@@ -1001,7 +1001,7 @@
     },
     "/v1/pose": {
       "get": {
-        "summary": "Live pose engine status (enabled, availability, backend, model)",
+        "summary": "Live pose engine status (enabled, handedness, availability, backend, model)",
         "responses": {
           "200": {
             "description": "Pose status",
@@ -1016,19 +1016,24 @@
         }
       },
       "patch": {
-        "summary": "Enable or disable live pose estimation",
+        "summary": "Turn live pose estimation on or off, or set the golfer's hand",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": [
-                  "enabled"
-                ],
                 "properties": {
                   "enabled": {
                     "type": "boolean"
+                  },
+                  "handedness": {
+                    "type": "string",
+                    "enum": [
+                      "right",
+                      "left"
+                    ],
+                    "description": "Follows the launch monitor's hand whenever that changes; set it here when none is connected"
                   }
                 }
               }

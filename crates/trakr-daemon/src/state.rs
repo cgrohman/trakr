@@ -276,6 +276,8 @@ impl AppState {
             sim_task,
             tracker_task,
         });
+        // The device may not report its hand until something changes.
+        self.set_pose_hand(right_handed);
         info!("session started");
         Ok(())
     }
@@ -365,6 +367,14 @@ impl AppState {
         Ok(updated)
     }
 
+    fn set_pose_hand(&self, right_handed: bool) {
+        self.0.pose.set_handedness(if right_handed {
+            trakr_swing::Handedness::Right
+        } else {
+            trakr_swing::Handedness::Left
+        });
+    }
+
     async fn apply(&self, ev: Event) {
         let mut guard = self.0.session.write().await;
         let Some(session) = guard.as_mut() else {
@@ -372,7 +382,16 @@ impl AppState {
         };
         match ev {
             Event::Connected(info) => session.device = Some(info),
-            Event::Status(status) => session.status = status,
+            Event::Status(status) => {
+                // Only on a change, so a hand set just for pose is not undone by
+                // the next routine status.
+                if status.handedness != session.status.handedness {
+                    if let Some(hand) = status.handedness {
+                        self.set_pose_hand(hand == trakr_core::Handedness::Right);
+                    }
+                }
+                session.status = status;
+            }
             Event::Ready => session.status.armed = true,
             Event::ShotStarted => {}
             Event::Shot(shot) => session.last_shot = Some(shot),

@@ -16,7 +16,8 @@ const POSE_W: usize = 192;
 const POSE_H: usize = 256;
 const SIMCC_SPLIT_RATIO: f32 = 2.0;
 const BBOX_PADDING: f32 = 1.25;
-// Exact ImageNet normalization used by rtmlib (BGR channel order).
+// ImageNet normalization in RGB order. The model's own pipeline.json says
+// `to_rgb: true`; rtmlib feeds it BGR, which measurably costs accuracy.
 const MEAN: [f32; 3] = [123.675, 116.28, 103.53];
 const STD: [f32; 3] = [58.395, 57.12, 57.375];
 
@@ -347,7 +348,7 @@ fn build_session(model_path: &Path) -> Result<(Session, String)> {
     Ok((session, "cpu".into()))
 }
 
-/// Match rtmlib's `bbox_xyxy2cs(padding=1.25)` + aspect-ratio fix (`192/256`).
+/// The model's `TopDownGetBboxCenterScale` (padding 1.25) + aspect-ratio fix (`192/256`).
 fn bbox_to_center_scale(bbox: [f32; 4]) -> (f32, f32, f32, f32) {
     let cx = (bbox[0] + bbox[2]) * 0.5;
     let cy = (bbox[1] + bbox[3]) * 0.5;
@@ -362,7 +363,7 @@ fn bbox_to_center_scale(bbox: [f32; 4]) -> (f32, f32, f32, f32) {
     (cx, cy, sw, sh)
 }
 
-/// Bilinear top-down affine crop to `192x256` in BGR NCHW ImageNet-normalized layout.
+/// Bilinear top-down affine crop to `192x256` in RGB NCHW ImageNet-normalized layout.
 fn warp_and_normalize(
     rgb: &[u8],
     w: usize,
@@ -393,10 +394,9 @@ fn warp_and_normalize(
                 let y1 = (y0 + 1).min(h - 1);
                 sample_rgb(rgb, w, x0, y0, x1, y1, sx - x0 as f32, sy - y0 as f32)
             };
-            // rtmlib feeds OpenCV BGR directly into (img - MEAN) / STD
-            out[dst] = (b - MEAN[0]) / STD[0];
+            out[dst] = (r - MEAN[0]) / STD[0];
             out[plane + dst] = (g - MEAN[1]) / STD[1];
-            out[2 * plane + dst] = (r - MEAN[2]) / STD[2];
+            out[2 * plane + dst] = (b - MEAN[2]) / STD[2];
         }
     }
     out
@@ -441,4 +441,21 @@ fn argmax(slice: &[f32]) -> (usize, f32) {
         }
     }
     (best_i, best_v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pose_model_gets_rgb_not_bgr() {
+        let red = [255u8, 0, 0].repeat(64 * 64);
+        let input = warp_and_normalize(&red, 64, 64, 32.0, 32.0, 48.0, 64.0);
+        let plane = POSE_W * POSE_H;
+        let centre = (POSE_H / 2) * POSE_W + POSE_W / 2;
+        let at = |channel: usize| input[channel * plane + centre];
+        assert!((at(0) - (255.0 - MEAN[0]) / STD[0]).abs() < 1e-3);
+        assert!((at(1) + MEAN[1] / STD[1]).abs() < 1e-3);
+        assert!((at(2) + MEAN[2] / STD[2]).abs() < 1e-3);
+    }
 }

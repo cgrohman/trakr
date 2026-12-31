@@ -41,6 +41,9 @@ pub enum CameraCmd {
     Pose {
         #[arg(default_value = "status", value_parser = ["status", "on", "off"])]
         state: String,
+        /// Which hand the golfer plays. A launch monitor sets this by itself.
+        #[arg(long, value_parser = ["right", "left"])]
+        hand: Option<String>,
     },
     /// Lock (or clear) the current detected pose as the address reference.
     Address {
@@ -66,16 +69,22 @@ fn parse_control(s: &str) -> Result<(String, i64), String> {
 }
 
 pub async fn run(client: &Client, daemon: &str, cmd: CameraCmd, json: bool) -> Result<i32> {
-    if let CameraCmd::Pose { state } = &cmd {
+    if let CameraCmd::Pose { state, hand } = &cmd {
         let mut url = reqwest::Url::parse(daemon)?;
         url.path_segments_mut()
             .map_err(|_| anyhow::anyhow!("invalid daemon URL"))?
             .extend(["v1", "pose"]);
-        let req = match state.as_str() {
-            "status" => client.get(url),
-            "on" => client.patch(url).json(&json!({"enabled": true})),
-            "off" => client.patch(url).json(&json!({"enabled": false})),
-            _ => unreachable!(),
+        let mut patch = Map::new();
+        if state != "status" {
+            patch.insert("enabled".into(), json!(state == "on"));
+        }
+        if let Some(hand) = hand {
+            patch.insert("handedness".into(), json!(hand));
+        }
+        let req = if patch.is_empty() {
+            client.get(url)
+        } else {
+            client.patch(url).json(&patch)
         };
         let resp = req
             .send()
@@ -89,8 +98,9 @@ pub async fn run(client: &Client, daemon: &str, cmd: CameraCmd, json: bool) -> R
             println!("{reply}");
         } else {
             println!(
-                "pose: enabled={} available={} backend={} model={}",
+                "pose: enabled={} hand={} available={} backend={} model={}",
                 reply["enabled"],
+                text(&reply["handedness"]),
                 reply["available"],
                 text(&reply["backend"]),
                 text(&reply["model"]),

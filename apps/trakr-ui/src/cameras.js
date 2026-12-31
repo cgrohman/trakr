@@ -147,6 +147,11 @@ class Tile {
           this.addressLocked = locked;
           this.updateAddressButton();
         }
+        // The launch monitor can change it too.
+        if (pose && pose.handedness !== poseState.handedness) {
+          poseState.handedness = pose.handedness;
+          renderPoseBar();
+        }
       },
     );
   }
@@ -371,6 +376,7 @@ function renderPoseBar() {
     ? `${poseState.backend} · ${poseState.model}`
     : "pose unavailable";
   badge.title = poseState.help ?? "";
+  $("pose-hand").value = poseState.handedness ?? "right";
   for (const tile of tiles.values()) tile.updateAddressButton();
 }
 
@@ -384,6 +390,15 @@ $("btn-pose-toggle").onclick = async () => {
   }).catch(() => ({ ok: false, body: null }));
   if (ok) poseState = body;
   else if (body?.help) alert(body.help);
+  renderPoseBar();
+};
+
+$("pose-hand").onchange = async () => {
+  const { ok, body } = await api("/v1/pose", {
+    method: "PATCH",
+    body: JSON.stringify({ handedness: $("pose-hand").value }),
+  }).catch(() => ({ ok: false, body: null }));
+  if (ok) poseState = body;
   renderPoseBar();
 };
 

@@ -12,7 +12,8 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use serde::Serialize;
-use trakr_capture::CaptureError;
+use tokio::sync::watch;
+use trakr_capture::{CaptureError, Frame};
 use trakr_pose::{bbox_from_pose, PoseEstimator, SimulatedPose};
 use trakr_swing::{
     analyze, lock_address, AddressRef, Handedness, Metric, Pose, PoseSmoother, ViewRole,
@@ -23,6 +24,8 @@ use crate::cameras::{Cameras, Role};
 #[derive(Debug, Clone, Serialize)]
 pub struct PoseStatus {
     pub enabled: bool,
+    /// Which side of the body leads. Follows the launch monitor when it changes.
+    pub handedness: Handedness,
     pub available: bool,
     pub backend: String,
     pub model: String,
@@ -31,11 +34,15 @@ pub struct PoseStatus {
 }
 
 /// Latest smoothed pose and view-specific golf metrics for one camera.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Clone, Serialize)]
 pub struct PoseOverlay {
+    /// The picture this pose was measured on, so the two are shown together.
+    #[serde(skip)]
+    pub frame: Arc<Frame>,
     pub sequence: u32,
     pub captured_ns: u64,
     pub role: ViewRole,
+    pub handedness: Handedness,
     pub pose: Pose,
     pub metrics: Vec<Metric>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -65,6 +72,8 @@ pub struct PoseService {
     per_camera: Arc<Mutex<HashMap<String, PerCamera>>>,
     handedness: Arc<Mutex<Handedness>>,
     worker: Mutex<Option<Worker>>,
+    /// Signals each new result on any camera.
+    updates: watch::Sender<()>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -86,23 +95,32 @@ impl PoseService {
             per_camera: Arc::new(Mutex::new(HashMap::new())),
             handedness: Arc::new(Mutex::new(Handedness::Right)),
             worker: Mutex::new(None),
+            updates: watch::channel(()).0,
         }
     }
 
-    pub fn set_handedness(&self, right_handed: bool) {
-        *lock(&self.handedness) = if right_handed {
-            Handedness::Right
-        } else {
-            Handedness::Left
-        };
+    pub fn is_enabled(&self) -> bool {
+        self.enabled.load(Ordering::Relaxed)
+    }
+
+    /// Changes whenever any camera has a new result. Read it with `latest`.
+    pub fn updates(&self) -> watch::Receiver<()> {
+        self.updates.subscribe()
+    }
+
+    /// Applies from the next frame. An address locked for the other hand is dropped.
+    pub fn set_handedness(&self, hand: Handedness) {
+        *lock(&self.handedness) = hand;
     }
 
     pub fn status(&self) -> PoseStatus {
-        let enabled = self.enabled.load(Ordering::Relaxed);
+        let enabled = self.is_enabled();
+        let handedness = *lock(&self.handedness);
         let guard = lock(&self.estimator);
         match guard.as_ref() {
             Some(Ok(est)) => PoseStatus {
                 enabled,
+                handedness,
                 available: true,
                 backend: est.backend().to_string(),
                 model: est.model_name().to_string(),
@@ -110,6 +128,7 @@ impl PoseService {
             },
             Some(Err(msg)) => PoseStatus {
                 enabled: false,
+                handedness,
                 available: false,
                 backend: "unavailable".into(),
                 model: "none".into(),
@@ -124,6 +143,7 @@ impl PoseService {
                 if model.exists() {
                     PoseStatus {
                         enabled,
+                        handedness,
                         available: true,
                         backend: "ready".into(),
                         model: model
@@ -136,6 +156,7 @@ impl PoseService {
                 } else {
                     PoseStatus {
                         enabled: false,
+                        handedness,
                         available: false,
                         backend: "unavailable".into(),
                         model: "none".into(),
@@ -174,10 +195,13 @@ impl PoseService {
                 let stop_flag = stop.clone();
                 let cameras = self.cameras.clone();
                 let per_camera = self.per_camera.clone();
+                let updates = self.updates.clone();
                 let handedness = self.handedness.clone();
                 let handle = std::thread::Builder::new()
                     .name("trakr-pose".into())
-                    .spawn(move || run_loop(est, cameras, per_camera, handedness, stop_flag))
+                    .spawn(move || {
+                        run_loop(est, cameras, per_camera, handedness, updates, stop_flag)
+                    })
                     .map_err(|e| CaptureError::new("pose_failed", e.to_string()))?;
                 *worker = Some(Worker { stop, handle });
             }
@@ -241,12 +265,10 @@ impl PoseService {
         // Refresh cached overlay immediately so the next WebSocket frame has the locked guides.
         let metrics = analyze(&latest.pose, latest.role, hand, Some(&addr));
         entry.latest = Some(Arc::new(PoseOverlay {
-            sequence: latest.sequence,
-            captured_ns: latest.captured_ns,
-            role: latest.role,
-            pose: latest.pose.clone(),
             metrics,
+            handedness: hand,
             address: Some(addr.clone()),
+            ..PoseOverlay::clone(latest)
         }));
         Ok(addr)
     }
@@ -259,12 +281,10 @@ impl PoseService {
             if let Some(latest) = &entry.latest {
                 let metrics = analyze(&latest.pose, latest.role, hand, None);
                 entry.latest = Some(Arc::new(PoseOverlay {
-                    sequence: latest.sequence,
-                    captured_ns: latest.captured_ns,
-                    role: latest.role,
-                    pose: latest.pose.clone(),
                     metrics,
+                    handedness: hand,
                     address: None,
+                    ..PoseOverlay::clone(latest)
                 }));
             }
         }
@@ -287,6 +307,7 @@ fn run_loop(
     cameras: Arc<Cameras>,
     per_camera: Arc<Mutex<HashMap<String, PerCamera>>>,
     handedness: Arc<Mutex<Handedness>>,
+    updates: watch::Sender<()>,
     stop: Arc<AtomicBool>,
 ) {
     while !stop.load(Ordering::Relaxed) {
@@ -332,7 +353,7 @@ fn run_loop(
             let mut map = lock(&per_camera);
             let state = map.entry(id).or_default();
             state.last_sequence = Some(frame.sequence);
-            match bbox_from_pose(&raw, 1.35) {
+            match bbox_from_pose(&raw) {
                 Some(b) => {
                     state.tracked_bbox = Some(b);
                     state.low_conf_streak = 0;
@@ -347,19 +368,27 @@ fn run_loop(
                 }
             }
             let smoothed = state.smoother.smooth(&raw, frame.captured_ns);
-            // Clear stale address ref if the camera switched role.
-            if state.address.as_ref().is_some_and(|a| a.role != view_role) {
+            // An address only makes sense for the view and hand it was locked with.
+            if state
+                .address
+                .as_ref()
+                .is_some_and(|a| a.role != view_role || a.handedness != hand)
+            {
                 state.address = None;
             }
             let metrics = analyze(&smoothed, view_role, hand, state.address.as_ref());
             state.latest = Some(Arc::new(PoseOverlay {
                 sequence: frame.sequence,
                 captured_ns: frame.captured_ns,
+                frame,
                 role: view_role,
+                handedness: hand,
                 pose: smoothed,
                 metrics,
                 address: state.address.clone(),
             }));
+            drop(map);
+            updates.send_replace(());
         }
 
         if !processed_any {

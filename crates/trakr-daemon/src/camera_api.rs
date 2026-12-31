@@ -13,7 +13,8 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::sync::watch;
-use trakr_capture::{CaptureError, Frame};
+use trakr_capture::{now_ns, CaptureError, Frame};
+use trakr_swing::Handedness;
 
 use crate::api::{err, ApiJson};
 use crate::cameras::{CameraPatch, Cameras};
@@ -23,6 +24,9 @@ use crate::state::AppState;
 /// Frames sent but not yet acknowledged. Two keeps the pipe busy without
 /// letting old frames queue up in socket buffers.
 const MAX_IN_FLIGHT: u32 = 2;
+/// With pose on, how long to wait for a picture with its pose before showing
+/// plain video instead, so a stuck model never freezes the view.
+const POSE_WAIT: Duration = Duration::from_millis(100);
 /// A viewer that stops acknowledging this long is gone.
 const VIEWER_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -120,14 +124,26 @@ async fn pose_status(State(state): State<AppState>) -> Response {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PosePatch {
-    enabled: bool,
+    enabled: Option<bool>,
+    handedness: Option<Handedness>,
 }
 
 async fn pose_update(
     State(state): State<AppState>,
     ApiJson(patch): ApiJson<PosePatch>,
 ) -> Response {
-    respond(blocking_pose(&state, move |p| p.set_enabled(patch.enabled)).await)
+    respond(
+        blocking_pose(&state, move |p| {
+            if let Some(hand) = patch.handedness {
+                p.set_handedness(hand);
+            }
+            match patch.enabled {
+                Some(on) => p.set_enabled(on),
+                None => Ok(p.status()),
+            }
+        })
+        .await,
+    )
 }
 
 async fn lock_address(State(state): State<AppState>, Path(id): Path<String>) -> Response {
@@ -195,28 +211,85 @@ async fn stream(
     let lookup_id = id.clone();
     let pose = state.0.pose.clone();
     match blocking(&state, move |c| c.frames(&lookup_id)).await {
-        Ok(frames) => upgrade.on_upgrade(move |socket| send_frames(socket, frames, pose, id)),
+        Ok(frames) => {
+            upgrade.on_upgrade(move |socket| send_frames(socket, Views::new(frames, pose, id)))
+        }
         Err(e) => problem(e),
+    }
+}
+
+/// What to show next. With pose on, that is the newest picture the model has
+/// finished, together with its own pose: drawing a pose over a newer picture
+/// makes the skeleton trail the golfer. The cost is the inference time in delay.
+struct Views {
+    frames: watch::Receiver<Option<Arc<Frame>>>,
+    pose: Arc<PoseService>,
+    pose_updates: watch::Receiver<()>,
+    camera_id: String,
+    /// Results from before this viewer connected may be from an earlier run.
+    opened_ns: u64,
+    shown_ns: u64,
+}
+
+impl Views {
+    fn new(
+        mut frames: watch::Receiver<Option<Arc<Frame>>>,
+        pose: Arc<PoseService>,
+        camera_id: String,
+    ) -> Self {
+        frames.mark_changed();
+        Self {
+            frames,
+            pose_updates: pose.updates(),
+            pose,
+            camera_id,
+            opened_ns: now_ns(),
+            shown_ns: 0,
+        }
+    }
+
+    /// `None` once the camera is off. Cancel safe.
+    async fn next(&mut self) -> Option<(Arc<Frame>, Option<Arc<PoseOverlay>>)> {
+        if self.pose.is_enabled() {
+            if let Ok(overlay) = tokio::time::timeout(POSE_WAIT, self.next_pose()).await {
+                self.shown_ns = overlay.captured_ns;
+                return Some((overlay.frame.clone(), Some(overlay)));
+            }
+        }
+        loop {
+            self.frames.changed().await.ok()?;
+            let frame = self.frames.borrow_and_update().clone()?;
+            // Never step back to a picture already shown with its pose.
+            if frame.captured_ns > self.shown_ns {
+                self.shown_ns = frame.captured_ns;
+                return Some((frame, None));
+            }
+        }
+    }
+
+    async fn next_pose(&mut self) -> Arc<PoseOverlay> {
+        loop {
+            if let Some(overlay) = self.pose.latest(&self.camera_id) {
+                if overlay.captured_ns > self.shown_ns.max(self.opened_ns) {
+                    return overlay;
+                }
+            }
+            if self.pose_updates.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
     }
 }
 
 /// Each message is a 4-byte little-endian length, that many bytes of JSON
 /// about the frame (including `pose` when live pose is enabled), then the JPEG.
 /// The viewer replies with any text message once it has shown a frame.
-async fn send_frames(
-    mut socket: WebSocket,
-    mut frames: watch::Receiver<Option<Arc<Frame>>>,
-    pose: Arc<PoseService>,
-    camera_id: String,
-) {
+async fn send_frames(mut socket: WebSocket, mut views: Views) {
     let mut in_flight = 0;
-    frames.mark_changed();
     loop {
         tokio::select! {
-            changed = frames.changed(), if in_flight < MAX_IN_FLIGHT => {
-                let frame = frames.borrow_and_update().clone();
-                let (Ok(()), Some(frame)) = (changed, frame) else { break };
-                let overlay = pose.latest(&camera_id);
+            view = views.next(), if in_flight < MAX_IN_FLIGHT => {
+                let Some((frame, overlay)) = view else { break };
                 let Ok(Ok(message)) = tokio::task::spawn_blocking(move || encode(&frame, overlay.as_deref())).await else { break };
                 if socket.send(Message::Binary(message.into())).await.is_err() {
                     return;
@@ -252,4 +325,44 @@ fn encode(frame: &Frame, overlay: Option<&PoseOverlay>) -> Result<Vec<u8>, Captu
     out.extend_from_slice(header.as_bytes());
     out.extend_from_slice(&jpeg);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn every_picture_is_shown_with_its_own_pose() {
+        let state = AppState::for_tests(1);
+        let id = "simulated-1".to_string();
+        let start_id = id.clone();
+        blocking(&state, move |c| c.start(&start_id)).await.unwrap();
+        blocking_pose(&state, |p| p.set_enabled(true))
+            .await
+            .unwrap();
+        let frames = state.0.cameras.frames(&id).unwrap();
+        let mut views = Views::new(frames, state.0.pose.clone(), id);
+
+        let mut shown = None;
+        let mut with_pose = 0;
+        for _ in 0..30 {
+            let (frame, overlay) = views.next().await.unwrap();
+            assert!(shown < Some(frame.sequence), "pictures only move forward");
+            shown = Some(frame.sequence);
+            if let Some(overlay) = overlay {
+                assert_eq!(overlay.sequence, frame.sequence);
+                with_pose += 1;
+            }
+        }
+        assert!(with_pose > 20, "only {with_pose} of 30 had a pose");
+
+        blocking_pose(&state, |p| p.set_enabled(false))
+            .await
+            .unwrap();
+        let (frame, overlay) = views.next().await.unwrap();
+        assert!(overlay.is_none() && shown < Some(frame.sequence));
+
+        blocking(&state, |c| c.stop("simulated-1")).await.unwrap();
+        while views.next().await.is_some() {}
+    }
 }

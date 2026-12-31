@@ -190,8 +190,13 @@ impl PoseEstimator for SimulatedPose {
     }
 }
 
-/// Derive a padded `[x1, y1, x2, y2]` tracking box from confident keypoints.
-pub fn bbox_from_pose(pose: &Pose, pad: f32) -> Option<[f32; 4]> {
+/// Joints sit just inside the body's outline, so grow their box a little to match
+/// the person boxes the model was trained on. The estimator adds the model's own
+/// 1.25 margin on top; a larger value here only shrinks the golfer in its input.
+const OUTLINE_PADDING: f32 = 1.1;
+
+/// Derive the `[x1, y1, x2, y2]` person box to track from confident keypoints.
+pub fn bbox_from_pose(pose: &Pose) -> Option<[f32; 4]> {
     let mut min_x = f32::INFINITY;
     let mut min_y = f32::INFINITY;
     let mut max_x = f32::NEG_INFINITY;
@@ -211,8 +216,8 @@ pub fn bbox_from_pose(pose: &Pose, pad: f32) -> Option<[f32; 4]> {
     }
     let cx = (min_x + max_x) * 0.5;
     let cy = (min_y + max_y) * 0.5;
-    let half_w = ((max_x - min_x) * 0.5 * pad).max(40.0);
-    let half_h = ((max_y - min_y) * 0.5 * pad).max(60.0);
+    let half_w = ((max_x - min_x) * 0.5 * OUTLINE_PADDING).max(40.0);
+    let half_h = ((max_y - min_y) * 0.5 * OUTLINE_PADDING).max(60.0);
     let w = pose.width as f32;
     let h = pose.height as f32;
     Some([
@@ -232,7 +237,7 @@ mod tests {
         let est = SimulatedPose::new();
         let p = est.estimate(&[], 640, 400, None).unwrap();
         assert_eq!(p.keypoints.len(), halpe26::COUNT);
-        let bbox = bbox_from_pose(&p, 1.35).unwrap();
+        let bbox = bbox_from_pose(&p).unwrap();
         assert!(bbox[2] > bbox[0] && bbox[3] > bbox[1]);
     }
 }

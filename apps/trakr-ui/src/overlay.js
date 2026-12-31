@@ -106,7 +106,7 @@ export class TileOverlay {
 
     if (overlay?.pose?.keypoints) {
       const kps = overlay.pose.keypoints;
-      const handedness = overlay.address?.handedness ?? "right";
+      const handedness = overlay.handedness ?? "right";
       const leadWristIdx = handedness === "left" ? 10 : 9;
       const wrist = kp(kps, leadWristIdx);
       if (wrist) {
@@ -167,7 +167,7 @@ export class TileOverlay {
       const side =
         idx === 17 || idx === 18 || idx === 19
           ? "center"
-          : idx % 2 === 1 || idx === 20 || idx === 24
+          : (idx < 17) === (idx % 2 === 1) // Halpe26: left is odd on the body, even on the feet
             ? "left"
             : "right";
       ctx.globalAlpha = Math.min(0.96, Math.max(0.3, p.confidence));
