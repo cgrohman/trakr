@@ -274,7 +274,7 @@ async fn asked_to_quit() {
 }
 
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn main() -> Result<std::process::ExitCode> {
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn")),
@@ -428,7 +428,7 @@ async fn main() -> Result<()> {
             camera::run(&client, &cli.daemon, action, json).await?
         }
     };
-    std::process::exit(exit_code);
+    Ok(std::process::ExitCode::from(exit_code as u8))
 }
 
 fn bin_path() -> String {

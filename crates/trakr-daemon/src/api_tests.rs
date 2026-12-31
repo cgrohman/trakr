@@ -199,3 +199,41 @@ async fn the_viewer_page_is_served() {
         assert_eq!(app().oneshot(req).await.unwrap().status(), 200, "{path}");
     }
 }
+
+#[tokio::test]
+async fn pose_enable_and_lock_address() {
+    let app = app();
+    let (status, body) = call(&app, "GET", "/v1/pose", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["enabled"], false);
+    assert_eq!(body["available"], true);
+
+    let (status, _) = call(&app, "POST", "/v1/cameras/simulated-1/start", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = call(&app, "PATCH", "/v1/pose", Some(json!({"enabled": true}))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["enabled"], true);
+
+    // Wait briefly for the dedicated pose worker to process a simulated frame.
+    let mut locked = false;
+    for _ in 0..40 {
+        let (st, b) = call(&app, "POST", "/v1/cameras/simulated-1/address", None).await;
+        if st == StatusCode::OK && b["address"].is_object() {
+            locked = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert!(
+        locked,
+        "address lock should succeed once simulated pose runs"
+    );
+
+    let (status, body) = call(&app, "DELETE", "/v1/cameras/simulated-1/address", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["address"].is_null());
+
+    let (status, body) = call(&app, "PATCH", "/v1/pose", Some(json!({"enabled": false}))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["enabled"], false);
+}

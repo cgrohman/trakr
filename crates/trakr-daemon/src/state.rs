@@ -11,6 +11,7 @@ use trakr_core::{
 };
 
 use crate::cameras::Cameras;
+use crate::pose::PoseService;
 use crate::{player_store, settings};
 
 #[derive(Clone)]
@@ -30,6 +31,7 @@ pub struct Inner {
     /// data, nothing else in the daemon depends on it.
     pub players: RwLock<Vec<Player>>,
     pub cameras: Arc<Cameras>,
+    pub pose: Arc<PoseService>,
 }
 
 pub struct Session {
@@ -94,8 +96,10 @@ impl AppState {
             .unwrap_or(0);
         let camera_file = (simulated == 0).then(|| settings::config_file("cameras.json"));
         let cameras = Arc::new(Cameras::new(camera_file, simulated, events.clone()));
+        let pose = Arc::new(PoseService::new(cameras.clone(), simulated > 0));
         Self(Arc::new(Inner {
             cameras,
+            pose,
             events,
             session: RwLock::new(None),
             sim,
@@ -396,8 +400,11 @@ impl AppState {
     /// Touches neither the user's settings nor real cameras.
     pub fn for_tests(simulated_cameras: usize) -> Self {
         let (events, _rx) = broadcast::channel(EVENT_BUS_CAPACITY);
+        let cameras = Arc::new(Cameras::new(None, simulated_cameras, events.clone()));
+        let pose = Arc::new(PoseService::new(cameras.clone(), true));
         Self(Arc::new(Inner {
-            cameras: Arc::new(Cameras::new(None, simulated_cameras, events.clone())),
+            cameras,
+            pose,
             events,
             session: RwLock::new(None),
             sim: trakr_openconnect::Config::default(),

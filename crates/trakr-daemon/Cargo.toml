@@ -8,6 +8,8 @@ repository.workspace = true
 [dependencies]
 trakr-core = { workspace = true }
 trakr-capture = { workspace = true }
+trakr-pose = { workspace = true }
+trakr-swing = { workspace = true }
 trakr-skytrak = { workspace = true }
 trakr-openconnect = { workspace = true }
 tokio = { workspace = true }

@@ -40,6 +40,28 @@ impl Frame {
         now_ns().saturating_sub(self.captured_ns) as f64 / 1e6
     }
 
+    /// Packed 8-bit RGB (`width * height * 3` bytes) for computer vision.
+    pub fn rgb(&self) -> Result<Vec<u8>> {
+        match &self.pixels {
+            Pixels::Yuyv(yuyv) => yuyv_to_rgb(yuyv, self.width, self.height),
+            Pixels::Jpeg(bytes) => {
+                let mut decoder =
+                    zune_jpeg::JpegDecoder::new(std::io::Cursor::new(bytes.as_slice()));
+                let pixels = decoder
+                    .decode()
+                    .map_err(|e| CaptureError::new("decode_failed", e.to_string()))?;
+                let expected = self.width as usize * self.height as usize * 3;
+                if pixels.len() != expected {
+                    return Err(CaptureError::new(
+                        "decode_failed",
+                        format!("decoded {} bytes, expected {expected}", pixels.len()),
+                    ));
+                }
+                Ok(pixels)
+            }
+        }
+    }
+
     /// Encodes on first use and shares the result, so frames nobody looks at
     /// cost nothing. Blocking: a few milliseconds for raw frames.
     pub fn jpeg(&self) -> Result<Arc<Vec<u8>>> {
@@ -123,6 +145,38 @@ pub fn now_ns() -> u64 {
         .as_nanos() as u64
 }
 
+fn yuyv_to_rgb(yuyv: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
+    let pixels = width as usize * height as usize;
+    let needed = pixels * 2;
+    if width % 2 != 0 || yuyv.len() < needed {
+        return Err(CaptureError::new(
+            "decode_failed",
+            format!(
+                "frame is {} bytes, too small for {width}x{height}",
+                yuyv.len()
+            ),
+        ));
+    }
+    let mut rgb = Vec::with_capacity(pixels * 3);
+    for pair in yuyv[..needed].as_chunks::<4>().0 {
+        let (y0, u, y1, v) = (
+            i32::from(pair[0]),
+            i32::from(pair[1]) - 128,
+            i32::from(pair[2]),
+            i32::from(pair[3]) - 128,
+        );
+        let r_off = (359 * v) >> 8;
+        let g_off = (-88 * u - 183 * v) >> 8;
+        let b_off = (454 * u) >> 8;
+        for y in [y0, y1] {
+            rgb.push((y + r_off).clamp(0, 255) as u8);
+            rgb.push((y + g_off).clamp(0, 255) as u8);
+            rgb.push((y + b_off).clamp(0, 255) as u8);
+        }
+    }
+    Ok(rgb)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,5 +193,14 @@ mod tests {
     fn short_frames_are_an_error_not_a_panic() {
         let f = Frame::new(1, 0, 16, 8, Pixels::Yuyv(vec![0; 10]));
         assert_eq!(f.jpeg().unwrap_err().code, "encode_failed");
+    }
+
+    #[test]
+    fn yuyv_and_jpeg_decode_to_rgb() {
+        let f = Frame::new(1, now_ns(), 16, 8, Pixels::Yuyv(vec![128; 16 * 8 * 2]));
+        assert_eq!(f.rgb().unwrap().len(), 16 * 8 * 3);
+        let jpeg = (*f.jpeg().unwrap()).clone();
+        let jf = Frame::new(2, now_ns(), 16, 8, Pixels::Jpeg(jpeg));
+        assert_eq!(jf.rgb().unwrap().len(), 16 * 8 * 3);
     }
 }
