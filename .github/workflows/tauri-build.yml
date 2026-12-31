@@ -2,7 +2,8 @@ name: Build desktop app
 
 # Builds the actual installable trakr-ui bundles (.deb/.AppImage on Linux,
 # .msi/.exe on Windows) and uploads them as workflow artifacts, on every push
-# to main, as an unsigned sanity check that the bundle still builds.
+# to main, as an unsigned sanity check that the bundle still builds. Updater
+# artifacts have to be signed, so tauri.unsigned.conf.json turns them off here.
 # Deliberately does NOT create a GitHub Release: omitting tagName/
 # releaseName/releaseId is tauri-action's documented "build only" mode.
 # For tagged, signed, publicly-distributed releases (which is what the
@@ -22,9 +23,7 @@ jobs:
       matrix:
         include:
           - platform: ubuntu-22.04
-            args: ''
           - platform: windows-latest
-            args: ''
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
@@ -57,4 +56,4 @@ jobs:
         with:
           projectPath: apps/trakr-ui
           uploadWorkflowArtifacts: true
-          args: ${{ matrix.args }}
+          args: --config src-tauri/tauri.unsigned.conf.json
