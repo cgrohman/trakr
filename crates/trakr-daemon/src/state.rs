@@ -10,6 +10,7 @@ use trakr_core::{
     EVENT_BUS_CAPACITY,
 };
 
+use crate::cameras::Cameras;
 use crate::{player_store, settings};
 
 #[derive(Clone)]
@@ -28,6 +29,7 @@ pub struct Inner {
     /// `POST /v1/session/shot` reads it to turn a club into plausible ball
     /// data, nothing else in the daemon depends on it.
     pub players: RwLock<Vec<Player>>,
+    pub cameras: Arc<Cameras>,
 }
 
 pub struct Session {
@@ -85,7 +87,15 @@ impl AppState {
         let (events, _rx) = broadcast::channel(EVENT_BUS_CAPACITY);
         let chip = settings::load().unwrap_or(initial_chip_settings);
         let (chip_settings, _chip_rx) = watch::channel(chip);
+        // For developing and testing without a camera.
+        let simulated = std::env::var("TRAKR_SIMULATED_CAMERAS")
+            .ok()
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0);
+        let camera_file = (simulated == 0).then(|| settings::config_file("cameras.json"));
+        let cameras = Arc::new(Cameras::new(camera_file, simulated, events.clone()));
         Self(Arc::new(Inner {
+            cameras,
             events,
             session: RwLock::new(None),
             sim,
@@ -363,7 +373,10 @@ impl AppState {
             Event::ShotStarted => {}
             Event::Shot(shot) => session.last_shot = Some(shot),
             Event::Disconnected { .. } => session.status.armed = false,
-            Event::Misread { .. } | Event::Error { .. } | Event::Discovered(_) => {}
+            Event::Misread { .. }
+            | Event::Error { .. }
+            | Event::Discovered(_)
+            | Event::Camera(_) => {}
         }
     }
 }
@@ -375,5 +388,21 @@ fn placeholder_device() -> DeviceInfo {
         address: None,
         connection: trakr_core::ConnectionKind::WifiNetwork,
         firmware: None,
+    }
+}
+
+#[cfg(test)]
+impl AppState {
+    /// Touches neither the user's settings nor real cameras.
+    pub fn for_tests(simulated_cameras: usize) -> Self {
+        let (events, _rx) = broadcast::channel(EVENT_BUS_CAPACITY);
+        Self(Arc::new(Inner {
+            cameras: Arc::new(Cameras::new(None, simulated_cameras, events.clone())),
+            events,
+            session: RwLock::new(None),
+            sim: trakr_openconnect::Config::default(),
+            chip_settings: watch::channel(ChipSettings::default()).0,
+            players: RwLock::new(Vec::new()),
+        }))
     }
 }

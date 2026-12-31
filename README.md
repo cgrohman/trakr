@@ -21,6 +21,7 @@ exercised yet.
 | `crates/trakr-core` | `LaunchMonitor` trait, `Shot`/`DeviceStatus` model, event and command bus. Add new hardware here. |
 | `crates/trakr-skytrak` | Original SkyTrak driver: UDP discovery, TCP connect handshake, packet framing/CRC, arm/disarm, status decoding. |
 | `crates/trakr-openconnect` | GSPro Open Connect v1 client output: heartbeat, reconnect, club/handedness feedback. |
+| `crates/trakr-capture` | Live video from USB cameras, including the PS4 camera (Linux only). |
 | `crates/trakr-daemon` | The long-running process: owns one session, serves the HTTP + SSE API. |
 | `crates/trakr` | CLI — a thin, AXI-conventioned (Agent eXperience Interface) client over the daemon's API. |
 | `docs/` | Protocol reverse-engineering notes and the HTTP API reference. |
@@ -73,6 +74,7 @@ Run `trakr <command> --help` for flags and examples on any subcommand.
 | `mode` | Set shot mode (`normal` \| `putting` \| `chipping`) |
 | `hand` | Set player handedness (`right` \| `left`) |
 | `disconnect` | End the current session |
+| `camera` | List, start, stop, adjust and photograph the swing cameras |
 | `events` | Stream session events (status, shots, errors) live |
 | `test-shot` | Send one synthetic shot straight to a simulator, bypassing the daemon |
 | `shot` | Fire a synthetic shot through a `connect --simulate` session -- see below |

@@ -176,6 +176,574 @@
         "responses": { "200": { "description": "SSE stream", "content": { "text/event-stream": {} } } }
       }
     },
-    "/v1/openapi.json": { "get": { "summary": "This document", "responses": { "200": { "description": "OpenAPI 3.0 JSON" } } } }
+    "/v1/openapi.json": { "get": { "summary": "This document", "responses": { "200": { "description": "OpenAPI 3.0 JSON" } } } },
+    "/v1/cameras": {
+      "get": {
+        "operationId": "listCameras",
+        "summary": "List cameras",
+        "description": "Every camera connected now or seen before, with its role and state. Never turns a camera on.",
+        "responses": {
+          "200": {
+            "description": "Cameras",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "cameras": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Camera"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/cameras/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Camera id from GET /v1/cameras, e.g. ps4",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getCamera",
+        "summary": "One camera, with its available modes and controls",
+        "responses": {
+          "200": {
+            "description": "The camera",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Camera"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no_such_camera",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateCamera",
+        "summary": "Set role, video mode or controls",
+        "description": "Only the fields given change. Saved between runs, and applied immediately if the camera is on. Taking a role another camera holds swaps the two. Returns the resulting camera.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CameraPatch"
+              },
+              "examples": {
+                "role": {
+                  "value": {
+                    "role": "face_on"
+                  }
+                },
+                "freeze motion": {
+                  "value": {
+                    "controls": {
+                      "auto_exposure": 1,
+                      "exposure_time_absolute": 20
+                    }
+                  }
+                },
+                "mode": {
+                  "value": {
+                    "mode": {
+                      "width": 1280,
+                      "height": 720,
+                      "fps": 30
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The camera after the change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Camera"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no_such_camera",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "camera_disconnected, needs_firmware",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "unsupported_mode, unknown_control, control_out_of_range, control_rejected, invalid_request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/cameras/{id}/start": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Camera id from GET /v1/cameras, e.g. ps4",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "startCamera",
+        "summary": "Turn a camera on",
+        "description": "Returns once video is flowing, or with the reason it failed (up to about 6 s). Safe to repeat. Starting a webcam while the PS4 camera is on briefly pauses the PS4 camera, because the webcam must reserve USB bandwidth first.",
+        "responses": {
+          "200": {
+            "description": "Streaming",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Camera"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no_such_camera",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "camera_busy, camera_disconnected, needs_firmware, usb_bandwidth",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "no_frames, camera_not_responding, camera_failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/cameras/{id}/stop": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Camera id from GET /v1/cameras, e.g. ps4",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "stopCamera",
+        "summary": "Turn a camera off",
+        "description": "Returns once the camera is released. Safe to repeat.",
+        "responses": {
+          "200": {
+            "description": "Stopped",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Camera"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no_such_camera",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "camera_disconnected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/cameras/{id}/snapshot": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Camera id from GET /v1/cameras, e.g. ps4",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getCameraSnapshot",
+        "summary": "Newest frame as a JPEG",
+        "description": "The camera must already be on.",
+        "responses": {
+          "200": {
+            "description": "JPEG image",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "no_such_camera",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "camera_not_streaming",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/cameras/{id}/stream": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "Camera id from GET /v1/cameras, e.g. ps4",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "streamCamera",
+        "summary": "Live video over a WebSocket",
+        "description": "Each binary message is a 4-byte little-endian length, that many bytes of JSON (sequence, captured_ns, width, height, age_ms), then a JPEG. Reply with any text message after showing each frame; at most two are sent ahead. Closes when the camera stops.",
+        "responses": {
+          "101": {
+            "description": "WebSocket opened"
+          },
+          "404": {
+            "description": "no_such_camera",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "camera_not_streaming",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "websocket_required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "error",
+          "help"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Stable code to match on"
+          },
+          "help": {
+            "type": "string",
+            "description": "What went wrong and what to do"
+          }
+        }
+      },
+      "Mode": {
+        "type": "object",
+        "required": [
+          "width",
+          "height",
+          "fps"
+        ],
+        "properties": {
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "fps": {
+            "type": "integer"
+          }
+        }
+      },
+      "Camera": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ps4",
+              "webcam",
+              "simulated"
+            ]
+          },
+          "role": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "face_on",
+              "down_the_line",
+              null
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "stopped",
+              "starting",
+              "streaming",
+              "failed",
+              "blocked",
+              "disconnected"
+            ]
+          },
+          "mode": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Mode"
+              }
+            ],
+            "nullable": true
+          },
+          "problem": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Error"
+              }
+            ],
+            "nullable": true
+          },
+          "stats": {
+            "type": "object",
+            "nullable": true,
+            "description": "Only while streaming",
+            "properties": {
+              "fps": {
+                "type": "number"
+              },
+              "frames": {
+                "type": "integer"
+              },
+              "missed": {
+                "type": "integer"
+              },
+              "last_frame_age_ms": {
+                "type": "number",
+                "nullable": true
+              }
+            }
+          },
+          "modes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Mode"
+            }
+          },
+          "controls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CameraControl"
+            }
+          }
+        }
+      },
+      "CameraControl": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "integer",
+              "boolean",
+              "menu"
+            ]
+          },
+          "value": {
+            "type": "integer"
+          },
+          "min": {
+            "type": "integer"
+          },
+          "max": {
+            "type": "integer"
+          },
+          "step": {
+            "type": "integer"
+          },
+          "default": {
+            "type": "integer"
+          },
+          "active": {
+            "type": "boolean",
+            "description": "False while an automatic setting overrides it"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "value": {
+                  "type": "integer"
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "CameraPatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "role": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "face_on",
+              "down_the_line",
+              null
+            ]
+          },
+          "mode": {
+            "$ref": "#/components/schemas/Mode"
+          },
+          "controls": {
+            "type": "object",
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
   }
 }

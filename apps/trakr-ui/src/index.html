@@ -8,8 +8,15 @@
 </head>
 <body>
   <header>
-    <h1>trakr</h1>
+    <div class="header-left">
+      <h1>trakr</h1>
+      <nav aria-label="Pages">
+        <a id="tab-monitor" href="#monitor">Launch monitor</a>
+        <a id="tab-cameras" href="#cameras">Cameras</a>
+      </nav>
+    </div>
     <div class="header-right">
+      <button id="camera-indicator" class="camera-indicator hidden" title="Go to the camera viewer"></button>
       <div class="daemon-status">
         <span id="daemon-dot" class="dot dot-unknown"></span>
         <span id="daemon-label">connecting to daemon…</span>
@@ -24,7 +31,7 @@
     </div>
   </header>
 
-  <main>
+  <main id="view-monitor">
     <section class="panel" id="panel-devices">
       <div class="panel-head">
         <h2>Devices</h2>
@@ -183,6 +190,15 @@
     </section>
   </main>
 
+  <div id="view-cameras" class="cameras hidden">
+    <div class="controls">
+      <button id="btn-cameras-start" class="primary">Start cameras</button>
+      <button id="btn-cameras-stop">Stop cameras</button>
+      <button id="btn-cameras-swap" title="Use each camera for the other view">Swap views</button>
+    </div>
+    <div id="camera-tiles" class="camera-tiles"></div>
+  </div>
+
   <div id="settings-backdrop" class="modal-backdrop hidden">
     <div class="modal" role="dialog" aria-labelledby="settings-title">
       <div class="modal-head">
@@ -241,5 +257,6 @@
   </div>
 
   <script type="module" src="main.js"></script>
+  <script type="module" src="cameras.js"></script>
 </body>
 </html>

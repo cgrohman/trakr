@@ -43,6 +43,20 @@ pub enum Event {
     Error {
         message: String,
     },
+    /// A camera turned on, turned off, or failed. Video itself never travels
+    /// on this bus.
+    Camera(CameraEvent),
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct CameraEvent {
+    pub id: String,
+    /// `starting`, `streaming`, `stopped` or `failed`.
+    pub state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub help: Option<String>,
 }
 
 /// Everything an output can ask a driver to do.

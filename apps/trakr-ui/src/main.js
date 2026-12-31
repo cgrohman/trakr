@@ -1,7 +1,8 @@
 // trakr-ui frontend. Talks to the embedded daemon exactly the way the CLI or
 // an agent would: plain fetch() and EventSource against the documented HTTP
 // + SSE API (docs/api.md). No Tauri IPC is used for app logic on purpose.
-const API = "http://127.0.0.1:7011";
+import { API, api } from "./api.js";
+import { refreshCameras } from "./cameras.js";
 
 let lastDevice = null;
 let lastShot = null;
@@ -90,20 +91,6 @@ function logEvent(kind, detail) {
   while (el.eventLog.children.length > 300) {
     el.eventLog.removeChild(el.eventLog.lastChild);
   }
-}
-
-async function api(path, opts = {}) {
-  const res = await fetch(`${API}${path}`, {
-    headers: opts.body ? { "content-type": "application/json" } : undefined,
-    ...opts,
-  });
-  let body = null;
-  try {
-    body = await res.json();
-  } catch {
-    /* no body */
-  }
-  return { ok: res.ok, status: res.status, body };
 }
 
 // --- Daemon health -----------------------------------------------------
@@ -500,7 +487,7 @@ document.addEventListener("keydown", (ev) => {
 // Uses the plugin's global JS bindings (window.__TAURI__.updater/process, via
 // `withGlobalTauri` in tauri.conf.json) instead of an npm import, matching
 // this app's no-bundler setup. Guarded so it's a no-op outside the Tauri
-// shell (e.g. loading src/index.html directly in a browser for UI dev).
+// shell (e.g. the same page served by `trakr serve` in a browser).
 
 let pendingUpdate = null;
 let currentVersion = null;
@@ -566,7 +553,7 @@ el.btnCheckUpdate.onclick = () => checkForUpdate(true);
 
 function connectEvents() {
   const source = new EventSource(`${API}/v1/events`);
-  const kinds = ["discovered", "connected", "disconnected", "status", "ready", "shot_started", "shot", "misread", "error"];
+  const kinds = ["discovered", "connected", "disconnected", "status", "ready", "shot_started", "shot", "misread", "error", "camera"];
   for (const kind of kinds) {
     source.addEventListener(kind, (ev) => {
       let data = {};
@@ -619,6 +606,11 @@ function handleEvent(kind, data) {
       break;
     case "misread":
       logEvent("misread", data.reason ?? "shot could not be read");
+      break;
+    case "camera":
+      refreshCameras();
+      if (data.state === "failed") logEvent("error", `camera ${data.id}: ${data.help ?? data.error}`);
+      else logEvent("status", `camera ${data.id} ${data.state}`);
       break;
     case "error":
       logEvent("error", data.message ?? JSON.stringify(data));

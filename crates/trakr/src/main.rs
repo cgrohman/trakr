@@ -4,6 +4,7 @@
 //! API (see `trakr-daemon` and `docs/api.md`). Everything it does, an agent
 //! can do directly against that API — the CLI exists for humans and scripts
 //! that would rather not speak HTTP.
+mod camera;
 mod toon;
 
 use std::net::SocketAddr;
@@ -216,6 +217,17 @@ enum Cmd {
         #[command(subcommand)]
         action: PlayerCmd,
     },
+    /// See and control the cameras that watch your swing.
+    #[command(
+        after_help = "Examples:\n  trakr camera list\n  trakr camera start ps4\n  trakr camera snapshot ps4 --out ps4.jpg\n  trakr camera set ps4 --role down-the-line          # swaps with the camera that had it\n  trakr camera set hd-pro-webcam-c920 --control auto_exposure=1 --control exposure_time_absolute=20"
+    )]
+    Camera {
+        /// Print the API's JSON instead of TOON.
+        #[arg(long, global = true)]
+        json: bool,
+        #[command(subcommand)]
+        action: camera::CameraCmd,
+    },
 }
 
 #[derive(Subcommand)]
@@ -243,6 +255,22 @@ enum PlayerCmd {
     /// Remove one club from a player's bag.
     #[command(name = "remove-club")]
     RemoveClub { name: String, club: String },
+}
+
+/// Ctrl-C, or being told to stop by the system.
+async fn asked_to_quit() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 #[tokio::main]
@@ -277,7 +305,7 @@ async fn main() -> Result<()> {
                 force_chip_distance_yd,
                 ..Default::default()
             };
-            trakr_daemon::serve(bind, sim, initial_chip_settings).await?;
+            trakr_daemon::serve(bind, sim, initial_chip_settings, asked_to_quit()).await?;
             0
         }
         Some(Cmd::Devices {
@@ -396,6 +424,9 @@ async fn main() -> Result<()> {
         }
         Some(Cmd::Clubs) => clubs(&client, &cli.daemon).await?,
         Some(Cmd::Player { action }) => player_cmd(&client, &cli.daemon, action).await?,
+        Some(Cmd::Camera { json, action }) => {
+            camera::run(&client, &cli.daemon, action, json).await?
+        }
     };
     std::process::exit(exit_code);
 }
