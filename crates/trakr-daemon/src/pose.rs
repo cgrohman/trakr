@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tokio::sync::watch;
@@ -49,12 +49,17 @@ pub struct PoseOverlay {
     pub address: Option<AddressRef>,
 }
 
+/// How often to look for a golfer in an empty view. Finding one costs more than
+/// following one, and doing it every frame would slow the other camera's pose.
+const SEARCH_EVERY: Duration = Duration::from_millis(100);
+
 #[derive(Default)]
 struct PerCamera {
     latest: Option<Arc<PoseOverlay>>,
     address: Option<AddressRef>,
     last_sequence: Option<u32>,
     tracked_bbox: Option<[f32; 4]>,
+    next_search: Option<Instant>,
     smoother: PoseSmoother,
     low_conf_streak: u32,
 }
@@ -104,7 +109,7 @@ impl PoseService {
         *lock(&self.estimator) = Some(Ok(estimator));
     }
 
-    pub fn is_enabled(&self) -> bool {
+    fn is_enabled(&self) -> bool {
         self.enabled.load(Ordering::Relaxed)
     }
 
@@ -228,7 +233,8 @@ impl PoseService {
         Ok(self.status())
     }
 
-    /// Latest overlay for `camera_id`, or `None` when pose is off or no frame yet.
+    /// Latest overlay for `camera_id`, or `None` when pose is off, there has been
+    /// no frame yet, or nobody is in view.
     pub fn latest(&self, camera_id: &str) -> Option<Arc<PoseOverlay>> {
         if !self.enabled.load(Ordering::Relaxed) {
             return None;
@@ -330,6 +336,9 @@ fn run_loop(
                 // Marked before the work, so a frame that fails is not retried.
                 let mut map = lock(&per_camera);
                 let c = map.entry(id.clone()).or_default();
+                if c.tracked_bbox.is_none() && c.next_search.is_some_and(|t| Instant::now() < t) {
+                    continue;
+                }
                 let previous = c.last_sequence.replace(frame.sequence);
                 (previous == Some(frame.sequence), c.tracked_bbox)
             };
@@ -345,7 +354,17 @@ fn run_loop(
                 }
             };
             let raw = match estimator.estimate(&rgb, frame.width, frame.height, hint_bbox) {
-                Ok(p) => p,
+                Ok(Some(p)) => p,
+                Ok(None) => {
+                    let mut map = lock(&per_camera);
+                    let state = map.entry(id).or_default();
+                    state.latest = None;
+                    state.smoother.reset();
+                    state.next_search = Some(Instant::now() + SEARCH_EVERY);
+                    drop(map);
+                    updates.send_replace(());
+                    continue;
+                }
                 Err(e) => {
                     tracing::warn!(camera = %id, error = %e, "pose inference failed");
                     continue;

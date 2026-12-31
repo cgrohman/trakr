@@ -75,7 +75,8 @@ class Video {
       this.context.drawImage(image, 0, 0);
       this.overlay.draw(this.context, info.pose ?? null);
       this.onDelay(info.age_ms + performance.now() - arrived);
-      this.onPose(info.pose ?? null);
+      // No pose means nobody in view, which leaves a locked address as it was.
+      if (info.pose) this.onPose(info.pose);
     }
     image.close();
   }

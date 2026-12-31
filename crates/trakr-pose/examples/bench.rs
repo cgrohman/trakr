@@ -8,15 +8,22 @@ fn main() {
     println!("Loaded {} on backend={}", est.model_name(), est.backend());
     let rgb = vec![128u8; 640 * 400 * 3];
     // Warmup
-    let first = est.estimate(&rgb, 640, 400, None).expect("warmup failed");
-    println!(
-        "Warmup (with detector): {:.2} ms, bbox={:?}",
-        first.inference_ms, first.bbox
-    );
     let hint = Some([160.0, 40.0, 480.0, 380.0]);
+    est.estimate(&rgb, 640, 400, None).expect("warmup failed");
+    est.estimate(&rgb, 640, 400, hint).expect("warmup failed");
+    let t = std::time::Instant::now();
+    let found = est.estimate(&rgb, 640, 400, None).expect("search failed");
+    println!(
+        "Search of an empty picture: {:.2} ms, found={}",
+        t.elapsed().as_secs_f32() * 1000.0,
+        found.is_some()
+    );
     let mut times = Vec::new();
     for _ in 0..20 {
-        let p = est.estimate(&rgb, 640, 400, hint).expect("estimate failed");
+        let p = est
+            .estimate(&rgb, 640, 400, hint)
+            .expect("estimate failed")
+            .expect("a hint always gives a pose");
         times.push(p.inference_ms);
     }
     times.sort_by(|a, b| a.total_cmp(b));
@@ -27,8 +34,4 @@ fn main() {
         times[times.len() / 2],
         times[0]
     );
-
-    println!("dropping est...");
-    drop(est);
-    println!("dropped est cleanly!");
 }

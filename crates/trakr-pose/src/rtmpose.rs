@@ -1,5 +1,6 @@
 //! RTMPose-m (Halpe26) + optional YOLOX-tiny detector via dynamic ONNX Runtime.
 
+use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
@@ -26,9 +27,12 @@ const DET_SCORE_THR: f32 = 0.45;
 
 static ORT_INIT: OnceLock<std::result::Result<(), String>> = OnceLock::new();
 
+/// Sessions are kept until the process ends, never released. With CUDA, ONNX
+/// Runtime 1.22 otherwise aborts at exit in about a third of runs ("corrupted
+/// double-linked list" in its own cleanup). Load this once per process.
 pub struct RtmPose {
-    pose: Mutex<Session>,
-    detector: Option<Mutex<Session>>,
+    pose: ManuallyDrop<Mutex<Session>>,
+    detector: Option<ManuallyDrop<Mutex<Session>>>,
     backend: String,
     model_name: String,
 }
@@ -56,7 +60,7 @@ impl RtmPose {
         init_ort(runtime_dir)?;
         let (pose_session, backend) = build_session(pose_model)?;
         let detector = det_model.and_then(|p| match build_session(p) {
-            Ok((s, _)) => Some(Mutex::new(s)),
+            Ok((s, _)) => Some(ManuallyDrop::new(Mutex::new(s))),
             Err(e) => {
                 tracing::warn!(error = %e, path = %p.display(), "optional person detector did not load; using full-frame fallback");
                 None
@@ -69,15 +73,21 @@ impl RtmPose {
             .to_string();
         tracing::info!(backend = %backend, model = %model_name, detector = detector.is_some(), "loaded pose estimator");
         Ok(Self {
-            pose: Mutex::new(pose_session),
+            pose: ManuallyDrop::new(Mutex::new(pose_session)),
             detector,
             backend,
             model_name,
         })
     }
 
-    fn detect_person(&self, rgb: &[u8], width: u32, height: u32) -> Option<[f32; 4]> {
-        let det_mutex = self.detector.as_ref()?;
+    fn detect_person(
+        &self,
+        detector: &Mutex<Session>,
+        rgb: &[u8],
+        width: u32,
+        height: u32,
+    ) -> Result<Option<[f32; 4]>> {
+        let failed = |e: ort::Error| PoseError::Inference(format!("person detector: {e}"));
         let (w, h) = (width as usize, height as usize);
         let scale = (DET_SIZE as f32 / w as f32).min(DET_SIZE as f32 / h as f32);
         let new_w = ((w as f32 * scale) as usize).clamp(1, DET_SIZE);
@@ -104,12 +114,13 @@ impl RtmPose {
             }
         }
 
-        let mut session = det_mutex.lock().unwrap_or_else(|e| e.into_inner());
+        let mut session = detector.lock().unwrap_or_else(|e| e.into_inner());
         let tensor =
-            TensorRef::from_array_view(([1usize, 3, DET_SIZE, DET_SIZE], input.as_slice())).ok()?;
-        let outputs = session.run(ort::inputs![tensor]).ok()?;
+            TensorRef::from_array_view(([1usize, 3, DET_SIZE, DET_SIZE], input.as_slice()))
+                .map_err(failed)?;
+        let outputs = session.run(ort::inputs![tensor]).map_err(failed)?;
         // MMDeploy YOLOX end2end.onnx outputs: dets [1, N, 5] (x1,y1,x2,y2,score) + labels [1, N] (class 0 = person)
-        let (dets_shape, dets) = outputs[0].try_extract_tensor::<f32>().ok()?;
+        let (dets_shape, dets) = outputs[0].try_extract_tensor::<f32>().map_err(failed)?;
         let labels = (outputs.len() > 1)
             .then(|| {
                 outputs[1]
@@ -122,7 +133,9 @@ impl RtmPose {
         let n = if dets_shape.len() == 3 {
             dets_shape[1] as usize
         } else {
-            return None;
+            return Err(PoseError::Inference(format!(
+                "person detector: unexpected output shape {dets_shape:?}"
+            )));
         };
         let mut best: Option<(f32, [f32; 4])> = None;
         for i in 0..n {
@@ -149,7 +162,7 @@ impl RtmPose {
                 best = Some((rank, [x1, y1, x2, y2]));
             }
         }
-        best.map(|(_, b)| b)
+        Ok(best.map(|(_, b)| b))
     }
 }
 
@@ -168,7 +181,7 @@ impl PoseEstimator for RtmPose {
         width: u32,
         height: u32,
         hint_bbox: Option<[f32; 4]>,
-    ) -> Result<Pose> {
+    ) -> Result<Option<Pose>> {
         let t0 = Instant::now();
         let (w, h) = (width as usize, height as usize);
         if rgb.len() < w * h * 3 {
@@ -179,9 +192,15 @@ impl PoseEstimator for RtmPose {
             )));
         }
 
-        let bbox = hint_bbox
-            .or_else(|| self.detect_person(rgb, width, height))
-            .unwrap_or([0.0, 0.0, width as f32, height as f32]);
+        let bbox = match (hint_bbox, &self.detector) {
+            (Some(bbox), _) => bbox,
+            (None, Some(detector)) => match self.detect_person(detector, rgb, width, height)? {
+                Some(bbox) => bbox,
+                None => return Ok(None),
+            },
+            // Without a detector, assume someone fills the picture.
+            (None, None) => [0.0, 0.0, width as f32, height as f32],
+        };
 
         let (center_x, center_y, scale_w, scale_h) = bbox_to_center_scale(bbox);
         let input = warp_and_normalize(rgb, w, h, center_x, center_y, scale_w, scale_h);
@@ -224,14 +243,14 @@ impl PoseEstimator for RtmPose {
             });
         }
 
-        Ok(Pose {
+        Ok(Some(Pose {
             keypoints,
             bbox: Some(bbox),
             width,
             height,
             inference_ms: t0.elapsed().as_secs_f32() * 1000.0,
             backend: self.backend.clone(),
-        })
+        }))
     }
 }
 

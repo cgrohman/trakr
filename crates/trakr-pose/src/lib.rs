@@ -39,14 +39,15 @@ pub trait PoseEstimator: Send + Sync {
     fn model_name(&self) -> &str;
     fn backend(&self) -> &str;
     /// Estimate Halpe26 keypoints from packed 8-bit RGB (`width * height * 3`).
-    /// `hint_bbox` is `[x1, y1, x2, y2]` from the previous tracked frame.
+    /// `hint_bbox` is `[x1, y1, x2, y2]` from the previous tracked frame; without
+    /// it, looks for a person first. `None` means there is nobody in the picture.
     fn estimate(
         &self,
         rgb: &[u8],
         width: u32,
         height: u32,
         hint_bbox: Option<[f32; 4]>,
-    ) -> Result<Pose>;
+    ) -> Result<Option<Pose>>;
 }
 
 /// Standard trakr data directory (`~/.local/share/trakr` on Linux).
@@ -99,7 +100,7 @@ impl PoseEstimator for SimulatedPose {
         width: u32,
         height: u32,
         _hint_bbox: Option<[f32; 4]>,
-    ) -> Result<Pose> {
+    ) -> Result<Option<Pose>> {
         let n = self.tick.fetch_add(1, Ordering::Relaxed);
         let phase = (n as f32 * 0.08).sin(); // gentle backswing/downswing oscillation
         let w = width as f32;
@@ -179,14 +180,14 @@ impl PoseEstimator for SimulatedPose {
         set(halpe26::LEFT_SMALL_TOE, cx + sw * 0.76, ankle_y + h * 0.02);
         set(halpe26::RIGHT_SMALL_TOE, cx - sw * 0.76, ankle_y + h * 0.02);
 
-        Ok(Pose {
+        Ok(Some(Pose {
             keypoints: kps,
             bbox: Some([cx - sw * 1.1, h * 0.16, cx + sw * 1.1, h * 0.94]),
             width,
             height,
             inference_ms: 0.4,
             backend: "simulated".into(),
-        })
+        }))
     }
 }
 
@@ -235,7 +236,7 @@ mod tests {
     #[test]
     fn simulated_pose_returns_26_joints_and_valid_bbox() {
         let est = SimulatedPose::new();
-        let p = est.estimate(&[], 640, 400, None).unwrap();
+        let p = est.estimate(&[], 640, 400, None).unwrap().unwrap();
         assert_eq!(p.keypoints.len(), halpe26::COUNT);
         let bbox = bbox_from_pose(&p).unwrap();
         assert!(bbox[2] > bbox[0] && bbox[3] > bbox[1]);
