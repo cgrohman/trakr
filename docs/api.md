@@ -159,3 +159,11 @@ numbers (see `docs/skytrak-protocol/shot-data.md`); decoding those into a
 `shot` event is not implemented. A real ball strike currently surfaces as a
 `misread` event so you know something happened. Discovery, connect, arm,
 disarm, and status are confirmed against real hardware.
+
+### Live pose & address guides
+
+- `GET /v1/pose` — returns `{ enabled, handedness, available, backend, model, help? }`.
+- `PATCH /v1/pose` — `{ "enabled": true | false }` turns live pose inference on or off. When enabled, the WebSocket at `/v1/cameras/{id}/stream` sends each picture once its pose is ready, with that picture's own `pose` object (`pose.keypoints`, `metrics`, `address`, `role`, `handedness`) in the JSON header. Plain video, without `pose`, plays until the first pose arrives and again if none arrives for a second.
+- `PATCH /v1/pose` — `{ "handedness": "right" | "left" }` sets which side of the body leads. A connected launch monitor sets this whenever its own hand changes; use this call when there is none. Changing it clears an address locked for the other hand.
+- `POST /v1/cameras/{id}/address` — locks the camera's current detected pose as the address reference (enables live posture/sway/tush-line deltas and reference guides).
+- `DELETE /v1/cameras/{id}/address` — clears the locked address reference.

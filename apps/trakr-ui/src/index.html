@@ -191,10 +191,31 @@
   </main>
 
   <div id="view-cameras" class="cameras hidden">
-    <div class="controls">
-      <button id="btn-cameras-start" class="primary">Start cameras</button>
-      <button id="btn-cameras-stop">Stop cameras</button>
-      <button id="btn-cameras-swap" title="Use each camera for the other view">Swap views</button>
+    <div class="camera-toolbar">
+      <div class="controls">
+        <button id="btn-cameras-start" class="primary">Start cameras</button>
+        <button id="btn-cameras-stop">Stop cameras</button>
+        <button id="btn-cameras-swap" title="Use each camera for the other view">Swap views</button>
+      </div>
+      <div class="controls overlay-controls">
+        <button id="btn-pose-toggle">Pose: Off</button>
+        <span id="pose-badge" class="pose-badge"></span>
+        <select id="pose-hand" aria-label="Golfer's hand" title="Which side leads. Follows the launch monitor when it changes.">
+          <option value="right">Right-handed</option>
+          <option value="left">Left-handed</option>
+        </select>
+        <label class="layer-chip"><input type="checkbox" id="layer-skeleton" checked />Skeleton</label>
+        <label class="layer-chip"><input type="checkbox" id="layer-guides" checked />Guides</label>
+        <label class="layer-chip"><input type="checkbox" id="layer-trail" checked />Trail</label>
+        <label class="layer-chip"><input type="checkbox" id="layer-metrics" checked />Metrics</label>
+        <select id="draw-tool" aria-label="Coach drawing tool" title="Draw reference lines directly on a camera view">
+          <option value="off">Draw: Off</option>
+          <option value="line">Draw: Line</option>
+          <option value="angle">Draw: Angle (3 clicks)</option>
+          <option value="circle">Draw: Circle</option>
+        </select>
+        <button id="btn-draw-clear" title="Clear manual lines on both views">Clear lines</button>
+      </div>
     </div>
     <div id="camera-tiles" class="camera-tiles"></div>
   </div>

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/trakr-core", "crates/trakr-skytrak", "crates/trakr-openconnect", "crates/trakr", "crates/trakr-capture", "crates/trakr-daemon", "apps/trakr-ui/src-tauri"]
+members = ["crates/trakr-core", "crates/trakr-skytrak", "crates/trakr-openconnect", "crates/trakr", "crates/trakr-capture", "crates/trakr-swing", "crates/trakr-pose", "crates/trakr-daemon", "apps/trakr-ui/src-tauri"]
 
 [workspace.package]
 version = "0.0.1"
@@ -38,9 +38,16 @@ trakr-capture = { path = "crates/trakr-capture" }
 jpeg-encoder = { version = "0.7", features = ["simd"] }
 v4l = "0.14"
 libc = "0.2"
+trakr-swing = { path = "crates/trakr-swing" }
+trakr-pose = { path = "crates/trakr-pose" }
+zune-jpeg = "0.5"
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["std", "load-dynamic", "cuda"] }
 
 # Encoding live video is far too slow unoptimised, even for development.
 [profile.dev.package.jpeg-encoder]
+opt-level = 3
+
+[profile.dev.package.zune-jpeg]
 opt-level = 3
 
 [profile.release]

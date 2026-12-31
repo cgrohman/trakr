@@ -26,6 +26,15 @@ pub enum Role {
     DownTheLine,
 }
 
+impl Role {
+    pub fn to_view_role(self) -> trakr_swing::ViewRole {
+        match self {
+            Self::FaceOn => trakr_swing::ViewRole::FaceOn,
+            Self::DownTheLine => trakr_swing::ViewRole::DownTheLine,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Remembered {
     name: String,
@@ -138,6 +147,7 @@ struct Known {
 }
 
 type Detector = Box<dyn Fn() -> Vec<Detected> + Send + Sync>;
+pub type ActiveStream = (String, Option<Role>, watch::Receiver<Option<Arc<Frame>>>);
 
 pub struct Cameras {
     known: Mutex<Known>,
@@ -478,6 +488,23 @@ impl Cameras {
         }
         self.save(&known.remembered);
         Ok(())
+    }
+
+    /// Currently streaming cameras with their role and frame receiver, without
+    /// scanning sysfs. Used by the dedicated pose thread.
+    pub fn active_streams(&self) -> Vec<ActiveStream> {
+        let known = lock(&self.known);
+        known
+            .connected
+            .iter()
+            .filter_map(|(id, cam)| {
+                if cam.runner.status().state != State::Streaming {
+                    return None;
+                }
+                let role = known.remembered.get(id).and_then(|m| m.role);
+                Some((id.clone(), role, cam.runner.frames()))
+            })
+            .collect()
     }
 
     /// Video from a camera that is already on. Never turns one on.

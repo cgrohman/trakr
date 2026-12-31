@@ -199,3 +199,99 @@ async fn the_viewer_page_is_served() {
         assert_eq!(app().oneshot(req).await.unwrap().status(), 200, "{path}");
     }
 }
+
+#[tokio::test]
+async fn pose_enable_and_lock_address() {
+    let app = app();
+    let (status, body) = call(&app, "GET", "/v1/pose", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["enabled"], false);
+    assert_eq!(body["available"], true);
+
+    let (status, _) = call(&app, "POST", "/v1/cameras/simulated-1/start", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = call(&app, "PATCH", "/v1/pose", Some(json!({"enabled": true}))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["enabled"], true);
+
+    // Wait briefly for the dedicated pose worker to process a simulated frame.
+    let mut locked = false;
+    for _ in 0..40 {
+        let (st, b) = call(&app, "POST", "/v1/cameras/simulated-1/address", None).await;
+        if st == StatusCode::OK && b["address"].is_object() {
+            locked = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    assert!(
+        locked,
+        "address lock should succeed once simulated pose runs"
+    );
+
+    let (status, body) = call(&app, "DELETE", "/v1/cameras/simulated-1/address", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body["address"].is_null());
+
+    let (status, body) = call(&app, "PATCH", "/v1/pose", Some(json!({"enabled": false}))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["enabled"], false);
+}
+
+#[tokio::test]
+async fn pose_uses_the_golfers_hand() {
+    let app = app();
+    let (_, body) = call(&app, "GET", "/v1/pose", None).await;
+    assert_eq!(body["handedness"], "right");
+
+    // Without a launch monitor.
+    let left = Some(json!({"handedness": "left"}));
+    let (status, body) = call(&app, "PATCH", "/v1/pose", left).await;
+    assert_eq!(
+        (status.as_u16(), &body["handedness"]),
+        (200, &json!("left"))
+    );
+    assert_eq!(
+        body["enabled"], false,
+        "changing hand must not turn pose on"
+    );
+
+    // From the launch monitor: on connect, then when changed.
+    let connect = Some(json!({"kind": "simulated", "right_handed": true}));
+    call(&app, "POST", "/v1/session", connect).await;
+    wait_for_hand(&app, "right").await;
+    call(
+        &app,
+        "POST",
+        "/v1/session/hand",
+        Some(json!({"hand": "left"})),
+    )
+    .await;
+    wait_for_hand(&app, "left").await;
+
+    // A routine status with an unchanged hand leaves pose's own setting alone.
+    let right = Some(json!({"handedness": "right"}));
+    call(&app, "PATCH", "/v1/pose", right).await;
+    call(&app, "POST", "/v1/session/arm", None).await;
+    for _ in 0..100 {
+        let (_, session) = call(&app, "GET", "/v1/session", None).await;
+        if session["status"]["armed"] == true {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        call(&app, "GET", "/v1/pose", None).await.1["handedness"],
+        "right"
+    );
+}
+
+async fn wait_for_hand(app: &Router, hand: &str) {
+    for _ in 0..100 {
+        if call(app, "GET", "/v1/pose", None).await.1["handedness"] == hand {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("pose never switched to {hand}");
+}

@@ -1,6 +1,7 @@
 // Live camera viewer. State comes from GET /v1/cameras and `camera` events;
 // video comes from each camera's WebSocket. See docs/api.md.
 import { API, api } from "./api.js";
+import { TileOverlay, overlayConfig } from "./overlay.js";
 
 const VIEWS = [
   { role: "face_on", title: "Face-on" },
@@ -24,16 +25,19 @@ const make = (tag, props = {}, ...children) => {
 };
 
 let cameras = [];
+let poseState = { enabled: false, available: false, backend: "unavailable", model: "none", help: null };
 const tiles = new Map(); // role -> Tile
 const pending = new Set(); // camera ids with a request in progress
 
 // --- Video ---------------------------------------------------------------
 
 class Video {
-  constructor(canvas, onDelay) {
+  constructor(canvas, overlay, onDelay, onPose) {
     this.canvas = canvas;
     this.context = canvas.getContext("2d");
+    this.overlay = overlay;
     this.onDelay = onDelay;
+    this.onPose = onPose;
     this.id = null;
     this.socket = null;
   }
@@ -69,7 +73,9 @@ class Video {
         this.canvas.height = info.height;
       }
       this.context.drawImage(image, 0, 0);
+      this.overlay.draw(this.context, info.pose ?? null);
       this.onDelay(info.age_ms + performance.now() - arrived);
+      this.onPose(info.pose ?? null);
     }
     image.close();
   }
@@ -78,6 +84,8 @@ class Video {
     const socket = this.socket;
     this.socket = null;
     this.id = null;
+    this.overlay.clearTrail();
+    this.onPose(null);
     socket?.close();
   }
 }
@@ -96,7 +104,15 @@ class Tile {
     this.toggle = make("button");
     this.toggle.onclick = () =>
       this.camera && act(this.camera.id, this.camera.state === "streaming" ? "stop" : "start");
+    this.addressLocked = false;
+    this.btnAddress = make("button", {
+      textContent: "Lock address",
+      title: "Capture current posture as address reference (shortcut: A)",
+      className: "hidden",
+    });
+    this.btnAddress.onclick = () => this.toggleAddress();
     this.canvas = make("canvas", { width: 640, height: 400 });
+    this.overlay = new TileOverlay(this.canvas);
     this.message = make("div", { className: "camera-message" });
     this.stats = make("div", { className: "camera-stats" });
     this.settings = make("div", { className: "camera-settings" });
@@ -111,17 +127,33 @@ class Tile {
         "div",
         { className: "panel-head" },
         make("h2", { textContent: title }),
-        make("div", { className: "controls" }, this.picker, this.toggle),
+        make("div", { className: "controls" }, this.picker, this.btnAddress, this.toggle),
       ),
       make("div", { className: "camera-frame" }, this.canvas, this.message),
       this.stats,
       this.details,
     );
     this.root.dataset.role = role;
-    this.video = new Video(this.canvas, (ms) => {
-      this.delays.push(ms);
-      if (this.delays.length > 30) this.delays.shift();
-    });
+    this.video = new Video(
+      this.canvas,
+      this.overlay,
+      (ms) => {
+        this.delays.push(ms);
+        if (this.delays.length > 30) this.delays.shift();
+      },
+      (pose) => {
+        const locked = !!pose?.address;
+        if (locked !== this.addressLocked) {
+          this.addressLocked = locked;
+          this.updateAddressButton();
+        }
+        // The launch monitor can change it too.
+        if (pose && pose.handedness !== poseState.handedness) {
+          poseState.handedness = pose.handedness;
+          renderPoseBar();
+        }
+      },
+    );
   }
 
   render() {
@@ -142,6 +174,7 @@ class Tile {
     this.toggle.disabled = !c || busy || c.state === "disconnected" || c.state === "blocked";
     this.root.dataset.state = c?.state ?? "none";
 
+    this.updateAddressButton();
     if (on && !document.hidden && viewerOpen()) this.video.show(c.id);
     else this.video.hide();
 
@@ -168,6 +201,24 @@ class Tile {
     if (this.settingsKey !== c?.id) {
       this.settingsKey = c?.id;
       this.loadSettings();
+    }
+  }
+
+  updateAddressButton() {
+    const canLock = this.camera?.state === "streaming" && poseState.enabled;
+    this.btnAddress.classList.toggle("hidden", !canLock);
+    this.btnAddress.textContent = this.addressLocked ? "Clear address" : "Lock address";
+  }
+
+  async toggleAddress() {
+    if (!this.camera) return;
+    const method = this.addressLocked ? "DELETE" : "POST";
+    const { ok, body } = await api(`/v1/cameras/${encodeURIComponent(this.camera.id)}/address`, { method });
+    if (ok) {
+      this.addressLocked = !!body?.address;
+      this.updateAddressButton();
+    } else if (body?.help) {
+      this.settingsError.textContent = body.help;
     }
   }
 
@@ -275,6 +326,7 @@ function showPage() {
     $(`tab-${name}`).setAttribute("aria-current", name === page ? "page" : "false");
   }
   render();
+  refreshPose(); // The golfer's hand may have been changed on the other page.
 }
 
 for (const view of VIEWS) {
@@ -303,6 +355,94 @@ $("camera-indicator").onclick = () => (location.hash = "#cameras");
 window.addEventListener("hashchange", showPage);
 document.addEventListener("visibilitychange", render);
 
+async function refreshPose() {
+  try {
+    const { ok, body } = await api("/v1/pose");
+    if (ok) poseState = body;
+  } catch {
+    return;
+  }
+  renderPoseBar();
+}
+
+function renderPoseBar() {
+  const btn = $("btn-pose-toggle");
+  const badge = $("pose-badge");
+  if (!btn || !badge) return;
+  btn.disabled = !poseState.available;
+  btn.textContent = poseState.enabled ? "Pose: On" : "Pose: Off";
+  btn.classList.toggle("primary", poseState.enabled);
+  btn.title = poseState.help ?? `Live Halpe26 pose (${poseState.model})`;
+  badge.textContent = poseState.available
+    ? `${poseState.backend} · ${poseState.model}`
+    : "pose unavailable";
+  badge.title = poseState.help ?? "";
+  $("pose-hand").value = poseState.handedness ?? "right";
+  for (const tile of tiles.values()) tile.updateAddressButton();
+}
+
+$("btn-pose-toggle").onclick = async () => {
+  const btn = $("btn-pose-toggle");
+  btn.disabled = true;
+  btn.textContent = poseState.enabled ? "Stopping pose…" : "Starting pose…";
+  const { ok, body } = await api("/v1/pose", {
+    method: "PATCH",
+    body: JSON.stringify({ enabled: !poseState.enabled }),
+  }).catch(() => ({ ok: false, body: null }));
+  if (ok) poseState = body;
+  else if (body?.help) alert(body.help);
+  renderPoseBar();
+};
+
+$("pose-hand").onchange = async () => {
+  const { ok, body } = await api("/v1/pose", {
+    method: "PATCH",
+    body: JSON.stringify({ handedness: $("pose-hand").value }),
+  }).catch(() => ({ ok: false, body: null }));
+  if (ok) poseState = body;
+  renderPoseBar();
+};
+
+for (const [id, key] of [
+  ["layer-skeleton", "skeleton"],
+  ["layer-guides", "guides"],
+  ["layer-trail", "trail"],
+  ["layer-metrics", "metrics"],
+]) {
+  const box = $(id);
+  box.checked = overlayConfig[key];
+  box.onchange = () => (overlayConfig[key] = box.checked);
+}
+
+const drawTool = $("draw-tool");
+drawTool.onchange = () => {
+  overlayConfig.tool = drawTool.value;
+  for (const tile of tiles.values()) {
+    tile.canvas.classList.toggle("drawing", overlayConfig.tool !== "off");
+  }
+};
+$("btn-draw-clear").onclick = () => {
+  for (const tile of tiles.values()) tile.overlay.clearDrawings();
+};
+
+// Keyboard shortcut: press 'A' on the Cameras page to lock address on all streaming cameras.
+window.addEventListener("keydown", (ev) => {
+  if (ev.key.toLowerCase() !== "a" || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  if (!viewerOpen() || !poseState.enabled) return;
+  if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
+  for (const tile of tiles.values()) {
+    if (tile.camera?.state === "streaming") {
+      api(`/v1/cameras/${encodeURIComponent(tile.camera.id)}/address`, { method: "POST" }).then(({ ok, body }) => {
+        if (ok) {
+          tile.addressLocked = !!body?.address;
+          tile.updateAddressButton();
+        }
+      });
+    }
+  }
+});
+
 showPage();
 refreshCameras();
 setInterval(refreshCameras, 1000);
+

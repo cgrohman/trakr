@@ -12,7 +12,7 @@ macro_rules! ui {
     };
 }
 
-const FILES: [(&str, &str, &str); 5] = [
+const FILES: [(&str, &str, &str); 6] = [
     ("/", "text/html; charset=utf-8", ui!("index.html")),
     ("/styles.css", "text/css; charset=utf-8", ui!("styles.css")),
     ("/api.js", "text/javascript; charset=utf-8", ui!("api.js")),
@@ -21,6 +21,11 @@ const FILES: [(&str, &str, &str); 5] = [
         "/cameras.js",
         "text/javascript; charset=utf-8",
         ui!("cameras.js"),
+    ),
+    (
+        "/overlay.js",
+        "text/javascript; charset=utf-8",
+        ui!("overlay.js"),
     ),
 ];
 

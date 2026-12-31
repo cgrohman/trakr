@@ -5,12 +5,28 @@
     "version": "0.1.0",
     "description": "Launch monitor bridge for golf simulators. Discover a launch monitor, connect, arm it, and stream shot events. This same API backs the trakr CLI and the trakr Tauri UI, so anything the UI can do, an agent can do by calling this API directly."
   },
-  "servers": [{ "url": "http://127.0.0.1:7011" }],
+  "servers": [
+    {
+      "url": "http://127.0.0.1:7011"
+    }
+  ],
   "paths": {
     "/v1/health": {
       "get": {
         "summary": "Liveness check",
-        "responses": { "200": { "description": "Daemon is up", "content": { "application/json": { "example": { "status": "ok", "version": "0.1.0" } } } } }
+        "responses": {
+          "200": {
+            "description": "Daemon is up",
+            "content": {
+              "application/json": {
+                "example": {
+                  "status": "ok",
+                  "version": "0.1.0"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/devices": {
@@ -18,61 +34,269 @@
         "summary": "Discover launch monitors on the network",
         "description": "Broadcasts a discovery request on every active local network interface (WiFi or wired) automatically and collects replies for `window_ms`. Does not require or affect an active session.",
         "parameters": [
-          { "name": "window_ms", "in": "query", "schema": { "type": "integer", "default": 3000 } },
-          { "name": "broadcast", "in": "query", "description": "Comma-separated extra directed broadcast address(es) to scan, beyond the ones auto-detected from this host's own network interfaces. Only needed for a network this host isn't itself on.", "schema": { "type": "string" } }
+          {
+            "name": "window_ms",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 3000
+            }
+          },
+          {
+            "name": "broadcast",
+            "in": "query",
+            "description": "Comma-separated extra directed broadcast address(es) to scan, beyond the ones auto-detected from this host's own network interfaces. Only needed for a network this host isn't itself on.",
+            "schema": {
+              "type": "string"
+            }
+          }
         ],
-        "responses": { "200": { "description": "Devices found", "content": { "application/json": { "example": { "devices": [{ "kind": "skytrak", "name": "SKYTRAK_C47F51902EE3", "address": "192.168.4.61", "direct_mode": false }], "count": 1 } } } } }
+        "responses": {
+          "200": {
+            "description": "Devices found",
+            "content": {
+              "application/json": {
+                "example": {
+                  "devices": [
+                    {
+                      "kind": "skytrak",
+                      "name": "SKYTRAK_C47F51902EE3",
+                      "address": "192.168.4.61",
+                      "direct_mode": false
+                    }
+                  ],
+                  "count": 1
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/session": {
       "get": {
         "summary": "Current session status",
         "responses": {
-          "200": { "description": "A session is active", "content": { "application/json": { "example": { "device": { "kind": "skytrak", "name": "SKYTRAK_C47F51902EE3", "address": "192.168.4.61", "connection": "wifi_network", "firmware": "1.7000" }, "status": { "battery_pct": 95.0, "armed": true, "shot_mode": "normal", "handedness": "right" }, "last_shot": null } } } },
-          "404": { "description": "No active session", "content": { "application/json": { "example": { "error": "no_session", "help": "no launch monitor is connected. POST /v1/session to connect" } } } }
+          "200": {
+            "description": "A session is active",
+            "content": {
+              "application/json": {
+                "example": {
+                  "device": {
+                    "kind": "skytrak",
+                    "name": "SKYTRAK_C47F51902EE3",
+                    "address": "192.168.4.61",
+                    "connection": "wifi_network",
+                    "firmware": "1.7000"
+                  },
+                  "status": {
+                    "battery_pct": 95.0,
+                    "armed": true,
+                    "shot_mode": "normal",
+                    "handedness": "right"
+                  },
+                  "last_shot": null
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No active session",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": "no_session",
+                  "help": "no launch monitor is connected. POST /v1/session to connect"
+                }
+              }
+            }
+          }
         }
       },
       "post": {
         "summary": "Connect to a launch monitor",
-        "description": "Idempotent: calling this again for the same device is a no-op. Connecting to a second device while one is active returns 409 — call DELETE /v1/session first.",
+        "description": "Idempotent: calling this again for the same device is a no-op. Connecting to a second device while one is active returns 409 \u2014 call DELETE /v1/session first.",
         "requestBody": {
           "content": {
             "application/json": {
-              "schema": { "type": "object", "properties": {
-                "kind": { "type": "string", "default": "skytrak", "enum": ["skytrak", "simulated"], "description": "\"simulated\" connects a fake device with no hardware, for testing via POST /v1/session/shot." },
-                "name": { "type": "string", "description": "Box name from GET /v1/devices. Omit with address to auto-discover the first box found. For kind \"simulated\", this is just a display name (default \"Simulated Launch Monitor\")." },
-                "address": { "type": "string", "description": "Box IPv4 address. Required together with name. Ignored for kind \"simulated\"." },
-                "broadcast": { "type": "array", "items": { "type": "string" }, "description": "Extra directed broadcast address(es) to scan if auto-discovering, beyond this host's own network interfaces." },
-                "right_handed": { "type": "boolean", "default": true }
-              } },
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "default": "skytrak",
+                    "enum": [
+                      "skytrak",
+                      "simulated"
+                    ],
+                    "description": "\"simulated\" connects a fake device with no hardware, for testing via POST /v1/session/shot."
+                  },
+                  "name": {
+                    "type": "string",
+                    "description": "Box name from GET /v1/devices. Omit with address to auto-discover the first box found. For kind \"simulated\", this is just a display name (default \"Simulated Launch Monitor\")."
+                  },
+                  "address": {
+                    "type": "string",
+                    "description": "Box IPv4 address. Required together with name. Ignored for kind \"simulated\"."
+                  },
+                  "broadcast": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Extra directed broadcast address(es) to scan if auto-discovering, beyond this host's own network interfaces."
+                  },
+                  "right_handed": {
+                    "type": "boolean",
+                    "default": true
+                  }
+                }
+              },
               "examples": {
-                "known device": { "value": { "name": "SKYTRAK_C47F51902EE3", "address": "192.168.4.61" } },
-                "auto-discover": { "value": {} },
-                "simulated": { "value": { "kind": "simulated" } }
+                "known device": {
+                  "value": {
+                    "name": "SKYTRAK_C47F51902EE3",
+                    "address": "192.168.4.61"
+                  }
+                },
+                "auto-discover": {
+                  "value": {}
+                },
+                "simulated": {
+                  "value": {
+                    "kind": "simulated"
+                  }
+                }
               }
             }
           }
         },
         "responses": {
-          "202": { "description": "Connecting; poll GET /v1/session or stream GET /v1/events" },
-          "200": { "description": "Already connected to this device (no-op)" },
-          "409": { "description": "A different session is already active" },
-          "422": { "description": "Invalid request body" }
+          "202": {
+            "description": "Connecting; poll GET /v1/session or stream GET /v1/events"
+          },
+          "200": {
+            "description": "Already connected to this device (no-op)"
+          },
+          "409": {
+            "description": "A different session is already active"
+          },
+          "422": {
+            "description": "Invalid request body"
+          }
         }
       },
       "delete": {
         "summary": "Disconnect the current session",
         "description": "Idempotent: returns 200 even if no session was active.",
-        "responses": { "200": { "description": "Disconnected (or was already disconnected)" } }
+        "responses": {
+          "200": {
+            "description": "Disconnected (or was already disconnected)"
+          }
+        }
       }
     },
-    "/v1/session/arm": { "post": { "summary": "Arm the connected launch monitor", "description": "Activates lasers/cameras and puts the device in a waiting-for-shot state.", "responses": { "202": { "description": "Command accepted" }, "404": { "description": "No active session" } } } },
-    "/v1/session/disarm": { "post": { "summary": "Disarm the connected launch monitor", "responses": { "202": { "description": "Command accepted" }, "404": { "description": "No active session" } } } },
+    "/v1/session/arm": {
+      "post": {
+        "summary": "Arm the connected launch monitor",
+        "description": "Activates lasers/cameras and puts the device in a waiting-for-shot state.",
+        "responses": {
+          "202": {
+            "description": "Command accepted"
+          },
+          "404": {
+            "description": "No active session"
+          }
+        }
+      }
+    },
+    "/v1/session/disarm": {
+      "post": {
+        "summary": "Disarm the connected launch monitor",
+        "responses": {
+          "202": {
+            "description": "Command accepted"
+          },
+          "404": {
+            "description": "No active session"
+          }
+        }
+      }
+    },
     "/v1/session/mode": {
-      "post": { "summary": "Set shot mode", "requestBody": { "content": { "application/json": { "schema": { "type": "object", "properties": { "mode": { "type": "string", "enum": ["normal", "putting", "chipping"] } }, "required": ["mode"] } } } }, "responses": { "202": { "description": "Command accepted" }, "422": { "description": "Invalid mode" }, "404": { "description": "No active session" } } }
+      "post": {
+        "summary": "Set shot mode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "normal",
+                      "putting",
+                      "chipping"
+                    ]
+                  }
+                },
+                "required": [
+                  "mode"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Command accepted"
+          },
+          "422": {
+            "description": "Invalid mode"
+          },
+          "404": {
+            "description": "No active session"
+          }
+        }
+      }
     },
     "/v1/session/hand": {
-      "post": { "summary": "Set player handedness", "requestBody": { "content": { "application/json": { "schema": { "type": "object", "properties": { "hand": { "type": "string", "enum": ["right", "left"] } }, "required": ["hand"] } } } }, "responses": { "202": { "description": "Command accepted" }, "422": { "description": "Invalid hand" }, "404": { "description": "No active session" } } }
+      "post": {
+        "summary": "Set player handedness",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "hand": {
+                    "type": "string",
+                    "enum": [
+                      "right",
+                      "left"
+                    ]
+                  }
+                },
+                "required": [
+                  "hand"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Command accepted"
+          },
+          "422": {
+            "description": "Invalid hand"
+          },
+          "404": {
+            "description": "No active session"
+          }
+        }
+      }
     },
     "/v1/session/shot": {
       "post": {
@@ -81,28 +305,76 @@
         "requestBody": {
           "content": {
             "application/json": {
-              "schema": { "type": "object", "properties": {
-                "speed_mph": { "type": "number", "default": 150.0 },
-                "vla_deg": { "type": "number", "default": 12.5, "description": "Vertical launch angle" },
-                "hla_deg": { "type": "number", "default": 1.0, "description": "Horizontal launch angle" },
-                "spin_rpm": { "type": "number", "default": 2800.0, "description": "Total spin" },
-                "axis_deg": { "type": "number", "default": -3.0, "description": "Spin axis" },
-                "club": { "type": "string", "description": "Generate plausible ball data for this club instead of speed_mph/vla_deg/spin_rpm above (see GET /v1/clubs)." },
-                "carry_yd": { "type": "number", "description": "Target carry for `club`. Defaults to `player`'s bag entry, or the club's reference carry." },
-                "player": { "type": "string", "description": "Look up `club`'s carry from this player's bag (GET /v1/players/{name})." }
-              } },
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "speed_mph": {
+                    "type": "number",
+                    "default": 150.0
+                  },
+                  "vla_deg": {
+                    "type": "number",
+                    "default": 12.5,
+                    "description": "Vertical launch angle"
+                  },
+                  "hla_deg": {
+                    "type": "number",
+                    "default": 1.0,
+                    "description": "Horizontal launch angle"
+                  },
+                  "spin_rpm": {
+                    "type": "number",
+                    "default": 2800.0,
+                    "description": "Total spin"
+                  },
+                  "axis_deg": {
+                    "type": "number",
+                    "default": -3.0,
+                    "description": "Spin axis"
+                  },
+                  "club": {
+                    "type": "string",
+                    "description": "Generate plausible ball data for this club instead of speed_mph/vla_deg/spin_rpm above (see GET /v1/clubs)."
+                  },
+                  "carry_yd": {
+                    "type": "number",
+                    "description": "Target carry for `club`. Defaults to `player`'s bag entry, or the club's reference carry."
+                  },
+                  "player": {
+                    "type": "string",
+                    "description": "Look up `club`'s carry from this player's bag (GET /v1/players/{name})."
+                  }
+                }
+              },
               "examples": {
-                "defaults": { "value": {} },
-                "by club": { "value": { "club": "7I" } },
-                "by club and player": { "value": { "club": "7I", "player": "Cori" } }
+                "defaults": {
+                  "value": {}
+                },
+                "by club": {
+                  "value": {
+                    "club": "7I"
+                  }
+                },
+                "by club and player": {
+                  "value": {
+                    "club": "7I",
+                    "player": "Cori"
+                  }
+                }
               }
             }
           }
         },
         "responses": {
-          "202": { "description": "Command accepted" },
-          "404": { "description": "No active session" },
-          "422": { "description": "Connected device is not simulated, or unknown club" }
+          "202": {
+            "description": "Command accepted"
+          },
+          "404": {
+            "description": "No active session"
+          },
+          "422": {
+            "description": "Connected device is not simulated, or unknown club"
+          }
         }
       }
     },
@@ -110,42 +382,181 @@
       "get": {
         "summary": "Reference club launch/spin table",
         "description": "Typical launch conditions per club, used to turn a club + carry distance into plausible ball data for POST /v1/session/shot. Not a physics model -- see trakr_core::player for the method.",
-        "responses": { "200": { "description": "Known clubs", "content": { "application/json": { "example": { "clubs": [{ "club": "7I", "carry_yd": 140.0, "ball_speed_mph": 109.0, "vla_deg": 13.6, "spin_rpm": 6200.0 }] } } } } }
+        "responses": {
+          "200": {
+            "description": "Known clubs",
+            "content": {
+              "application/json": {
+                "example": {
+                  "clubs": [
+                    {
+                      "club": "7I",
+                      "carry_yd": 140.0,
+                      "ball_speed_mph": 109.0,
+                      "vla_deg": 13.6,
+                      "spin_rpm": 6200.0
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/players": {
       "get": {
         "summary": "List player profiles",
-        "responses": { "200": { "description": "Known players", "content": { "application/json": { "example": { "players": [{ "name": "Cori", "right_handed": true, "bag": [{ "club": "7I", "carry_yd": 145.0 }] }] } } } } }
+        "responses": {
+          "200": {
+            "description": "Known players",
+            "content": {
+              "application/json": {
+                "example": {
+                  "players": [
+                    {
+                      "name": "Cori",
+                      "right_handed": true,
+                      "bag": [
+                        {
+                          "club": "7I",
+                          "carry_yd": 145.0
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
       },
       "post": {
         "summary": "Create a player",
         "description": "Bag starts empty -- add clubs with PUT /v1/players/{name}/clubs/{club}.",
-        "requestBody": { "content": { "application/json": { "schema": { "type": "object", "properties": { "name": { "type": "string" }, "right_handed": { "type": "boolean", "default": true } }, "required": ["name"] }, "examples": { "example": { "value": { "name": "Cori" } } } } } },
-        "responses": { "201": { "description": "Created" }, "409": { "description": "A player with this name already exists" }, "422": { "description": "Empty name" } }
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "right_handed": {
+                    "type": "boolean",
+                    "default": true
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              },
+              "examples": {
+                "example": {
+                  "value": {
+                    "name": "Cori"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created"
+          },
+          "409": {
+            "description": "A player with this name already exists"
+          },
+          "422": {
+            "description": "Empty name"
+          }
+        }
       }
     },
     "/v1/players/{name}": {
-      "get": { "summary": "Get one player", "responses": { "200": { "description": "Player" }, "404": { "description": "No such player" } } },
-      "delete": { "summary": "Remove a player and their bag", "description": "Idempotent: returns 200 either way.", "responses": { "200": { "description": "{\"deleted\": true|false}" } } }
+      "get": {
+        "summary": "Get one player",
+        "responses": {
+          "200": {
+            "description": "Player"
+          },
+          "404": {
+            "description": "No such player"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove a player and their bag",
+        "description": "Idempotent: returns 200 either way.",
+        "responses": {
+          "200": {
+            "description": "{\"deleted\": true|false}"
+          }
+        }
+      }
     },
     "/v1/players/{name}/clubs/{club}": {
       "put": {
         "summary": "Set (or update) one club's carry distance in a player's bag",
-        "requestBody": { "content": { "application/json": { "schema": { "type": "object", "properties": { "carry_yd": { "type": "number" } }, "required": ["carry_yd"] } } } },
-        "responses": { "200": { "description": "Updated player" }, "404": { "description": "No such player" } }
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "carry_yd": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "carry_yd"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated player"
+          },
+          "404": {
+            "description": "No such player"
+          }
+        }
       },
       "delete": {
         "summary": "Remove one club from a player's bag",
         "description": "Idempotent: removing a club that isn't in the bag is not an error.",
-        "responses": { "200": { "description": "Updated player" }, "404": { "description": "No such player" } }
+        "responses": {
+          "200": {
+            "description": "Updated player"
+          },
+          "404": {
+            "description": "No such player"
+          }
+        }
       }
     },
     "/v1/settings": {
       "get": {
         "summary": "Current chipping settings",
         "description": "Persisted to disk -- survives a daemon/app restart. See docs/skytrak-protocol/chipping-mode.md.",
-        "responses": { "200": { "description": "Current settings", "content": { "application/json": { "example": { "chip_on_lob_wedge": true, "force_chip_distance_yd": null, "chip_via_putting": true } } } } }
+        "responses": {
+          "200": {
+            "description": "Current settings",
+            "content": {
+              "application/json": {
+                "example": {
+                  "chip_on_lob_wedge": true,
+                  "force_chip_distance_yd": null,
+                  "chip_via_putting": true
+                }
+              }
+            }
+          }
+        }
       },
       "post": {
         "summary": "Update chipping settings",
@@ -153,30 +564,80 @@
         "requestBody": {
           "content": {
             "application/json": {
-              "schema": { "type": "object", "properties": {
-                "chip_on_lob_wedge": { "type": "boolean", "description": "Auto-switch to Chipping when the sim reports a lob wedge (\"LW\")." },
-                "force_chip_distance_yd": { "type": ["number", "null"], "description": "Auto-switch to Chipping within this many yards of the target, overriding club selection entirely. Send null to disable; omit to leave unchanged." },
-                "chip_via_putting": { "type": "boolean", "description": "Whether Chipping arms the box's Putting mode (true, default) or Normal mode (false)." }
-              } },
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "chip_on_lob_wedge": {
+                    "type": "boolean",
+                    "description": "Auto-switch to Chipping when the sim reports a lob wedge (\"LW\")."
+                  },
+                  "force_chip_distance_yd": {
+                    "type": [
+                      "number",
+                      "null"
+                    ],
+                    "description": "Auto-switch to Chipping within this many yards of the target, overriding club selection entirely. Send null to disable; omit to leave unchanged."
+                  },
+                  "chip_via_putting": {
+                    "type": "boolean",
+                    "description": "Whether Chipping arms the box's Putting mode (true, default) or Normal mode (false)."
+                  }
+                }
+              },
               "examples": {
-                "set a distance threshold": { "value": { "force_chip_distance_yd": 20 } },
-                "disable it": { "value": { "force_chip_distance_yd": null } },
-                "map chipping to hardware normal": { "value": { "chip_via_putting": false } }
+                "set a distance threshold": {
+                  "value": {
+                    "force_chip_distance_yd": 20
+                  }
+                },
+                "disable it": {
+                  "value": {
+                    "force_chip_distance_yd": null
+                  }
+                },
+                "map chipping to hardware normal": {
+                  "value": {
+                    "chip_via_putting": false
+                  }
+                }
               }
             }
           }
         },
-        "responses": { "200": { "description": "Updated settings, same shape as GET" }, "422": { "description": "Invalid field type" } }
+        "responses": {
+          "200": {
+            "description": "Updated settings, same shape as GET"
+          },
+          "422": {
+            "description": "Invalid field type"
+          }
+        }
       }
     },
     "/v1/events": {
       "get": {
         "summary": "Stream session events (Server-Sent Events)",
         "description": "text/event-stream. Each event's `event:` line is one of discovered, connected, disconnected, status, ready, shot_started, shot, misread, error; `data:` is the JSON-serialized trakr_core::Event with a matching \"type\" field. Consume with `curl -N http://127.0.0.1:7011/v1/events` or any SSE/EventSource client.",
-        "responses": { "200": { "description": "SSE stream", "content": { "text/event-stream": {} } } }
+        "responses": {
+          "200": {
+            "description": "SSE stream",
+            "content": {
+              "text/event-stream": {}
+            }
+          }
+        }
       }
     },
-    "/v1/openapi.json": { "get": { "summary": "This document", "responses": { "200": { "description": "OpenAPI 3.0 JSON" } } } },
+    "/v1/openapi.json": {
+      "get": {
+        "summary": "This document",
+        "responses": {
+          "200": {
+            "description": "OpenAPI 3.0 JSON"
+          }
+        }
+      }
+    },
     "/v1/cameras": {
       "get": {
         "operationId": "listCameras",
@@ -534,6 +995,94 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/v1/pose": {
+      "get": {
+        "summary": "Live pose engine status (enabled, handedness, availability, backend, model)",
+        "responses": {
+          "200": {
+            "description": "Pose status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Turn live pose estimation on or off, or set the golfer's hand",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "handedness": {
+                    "type": "string",
+                    "enum": [
+                      "right",
+                      "left"
+                    ],
+                    "description": "Follows the launch monitor's hand whenever that changes; set it here when none is connected"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated pose status"
+          },
+          "409": {
+            "description": "Pose runtime or model not installed"
+          }
+        }
+      }
+    },
+    "/v1/cameras/{id}/address": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "summary": "Lock the camera's current detected pose as the address reference",
+        "responses": {
+          "200": {
+            "description": "Locked address reference"
+          },
+          "404": {
+            "description": "Unknown camera"
+          },
+          "409": {
+            "description": "Pose disabled, no pose yet, or incomplete pose"
+          }
+        }
+      },
+      "delete": {
+        "summary": "Clear the camera's locked address reference",
+        "responses": {
+          "200": {
+            "description": "Address reference cleared"
+          },
+          "404": {
+            "description": "Unknown camera"
           }
         }
       }

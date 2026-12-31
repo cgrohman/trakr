@@ -11,6 +11,7 @@ mod camera_api;
 mod cameras;
 mod guard;
 mod player_store;
+mod pose;
 mod settings;
 mod state;
 mod viewer;
@@ -35,6 +36,7 @@ pub async fn serve(
 ) -> anyhow::Result<()> {
     let state = AppState::new(sim, initial_chip_settings);
     let cameras = state.0.cameras.clone();
+    let pose = state.0.pose.clone();
     let app = api::router(state);
     tracing::info!(%bind, "trakr daemon listening");
     let listener = tokio::net::TcpListener::bind(bind).await?;
@@ -44,6 +46,10 @@ pub async fn serve(
         served = async { axum::serve(listener, app).await } => served,
         () = shutdown => Ok(()),
     };
-    tokio::task::spawn_blocking(move || cameras.stop_all()).await?;
+    tokio::task::spawn_blocking(move || {
+        pose.stop();
+        cameras.stop_all();
+    })
+    .await?;
     Ok(served?)
 }

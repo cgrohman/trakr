@@ -37,6 +37,21 @@ pub enum CameraCmd {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Show or toggle live pose estimation (`status`, `on`, or `off`).
+    Pose {
+        #[arg(default_value = "status", value_parser = ["status", "on", "off"])]
+        state: String,
+        /// Which hand the golfer plays. A launch monitor sets this by itself.
+        #[arg(long, value_parser = ["right", "left"])]
+        hand: Option<String>,
+    },
+    /// Lock (or clear) the current detected pose as the address reference.
+    Address {
+        id: String,
+        /// Clear the locked address reference instead of locking.
+        #[arg(long)]
+        clear: bool,
+    },
 }
 
 fn parse_mode(s: &str) -> Result<Value, String> {
@@ -54,12 +69,58 @@ fn parse_control(s: &str) -> Result<(String, i64), String> {
 }
 
 pub async fn run(client: &Client, daemon: &str, cmd: CameraCmd, json: bool) -> Result<i32> {
+    if let CameraCmd::Pose { state, hand } = &cmd {
+        let mut url = reqwest::Url::parse(daemon)?;
+        url.path_segments_mut()
+            .map_err(|_| anyhow::anyhow!("invalid daemon URL"))?
+            .extend(["v1", "pose"]);
+        let mut patch = Map::new();
+        if state != "status" {
+            patch.insert("enabled".into(), json!(state == "on"));
+        }
+        if let Some(hand) = hand {
+            patch.insert("handedness".into(), json!(hand));
+        }
+        let req = if patch.is_empty() {
+            client.get(url)
+        } else {
+            client.patch(url).json(&patch)
+        };
+        let resp = req
+            .send()
+            .await
+            .context("could not reach the trakr daemon")?;
+        if !resp.status().is_success() {
+            return failed(resp, json).await;
+        }
+        let reply: Value = resp.json().await?;
+        if json {
+            println!("{reply}");
+        } else {
+            println!(
+                "pose: enabled={} hand={} available={} backend={} model={}",
+                reply["enabled"],
+                text(&reply["handedness"]),
+                reply["available"],
+                text(&reply["backend"]),
+                text(&reply["model"]),
+            );
+        }
+        return Ok(0);
+    }
     let (method, id, action, body) = match &cmd {
         CameraCmd::List => (Method::GET, None, None, None),
         CameraCmd::Show { id } => (Method::GET, Some(id), None, None),
         CameraCmd::Start { id } => (Method::POST, Some(id), Some("start"), None),
         CameraCmd::Stop { id } => (Method::POST, Some(id), Some("stop"), None),
         CameraCmd::Snapshot { id, .. } => (Method::GET, Some(id), Some("snapshot"), None),
+        CameraCmd::Address { id, clear } => (
+            if *clear { Method::DELETE } else { Method::POST },
+            Some(id),
+            Some("address"),
+            None,
+        ),
+        CameraCmd::Pose { .. } => unreachable!(),
         CameraCmd::Set {
             id,
             role,
@@ -116,6 +177,16 @@ pub async fn run(client: &Client, daemon: &str, cmd: CameraCmd, json: bool) -> R
         println!("{reply}");
     } else if let Some(cameras) = reply["cameras"].as_array() {
         print_list(cameras);
+    } else if matches!(cmd, CameraCmd::Address { .. }) {
+        if reply["address"].is_null() {
+            println!("address: cleared for {}", text(&reply["id"]));
+        } else {
+            println!(
+                "address: locked for {} (spine {:.1}°)",
+                text(&reply["id"]),
+                reply["address"]["spine_angle_deg"].as_f64().unwrap_or(0.0)
+            );
+        }
     } else {
         print_one(&reply, matches!(cmd, CameraCmd::Show { .. }));
     }

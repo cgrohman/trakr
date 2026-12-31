@@ -11,6 +11,7 @@ use trakr_core::{
 };
 
 use crate::cameras::Cameras;
+use crate::pose::PoseService;
 use crate::{player_store, settings};
 
 #[derive(Clone)]
@@ -30,6 +31,7 @@ pub struct Inner {
     /// data, nothing else in the daemon depends on it.
     pub players: RwLock<Vec<Player>>,
     pub cameras: Arc<Cameras>,
+    pub pose: Arc<PoseService>,
 }
 
 pub struct Session {
@@ -94,8 +96,10 @@ impl AppState {
             .unwrap_or(0);
         let camera_file = (simulated == 0).then(|| settings::config_file("cameras.json"));
         let cameras = Arc::new(Cameras::new(camera_file, simulated, events.clone()));
+        let pose = Arc::new(PoseService::new(cameras.clone(), simulated > 0));
         Self(Arc::new(Inner {
             cameras,
+            pose,
             events,
             session: RwLock::new(None),
             sim,
@@ -265,13 +269,22 @@ impl AppState {
         let mut guard = self.0.session.write().await;
         *guard = Some(Session {
             device: None,
-            status: DeviceStatus::default(),
+            status: DeviceStatus {
+                handedness: Some(if right_handed {
+                    trakr_core::Handedness::Right
+                } else {
+                    trakr_core::Handedness::Left
+                }),
+                ..Default::default()
+            },
             last_shot: None,
             commands: commands_tx,
             driver_task,
             sim_task,
             tracker_task,
         });
+        // Later changes, including the simulator's, arrive as a status.
+        self.set_pose_hand(right_handed);
         info!("session started");
         Ok(())
     }
@@ -361,6 +374,14 @@ impl AppState {
         Ok(updated)
     }
 
+    fn set_pose_hand(&self, right_handed: bool) {
+        self.0.pose.set_handedness(if right_handed {
+            trakr_swing::Handedness::Right
+        } else {
+            trakr_swing::Handedness::Left
+        });
+    }
+
     async fn apply(&self, ev: Event) {
         let mut guard = self.0.session.write().await;
         let Some(session) = guard.as_mut() else {
@@ -368,7 +389,16 @@ impl AppState {
         };
         match ev {
             Event::Connected(info) => session.device = Some(info),
-            Event::Status(status) => session.status = status,
+            Event::Status(status) => {
+                // Only on a change, so a hand set just for pose is not undone by
+                // the next routine status.
+                if status.handedness != session.status.handedness {
+                    if let Some(hand) = status.handedness {
+                        self.set_pose_hand(hand == trakr_core::Handedness::Right);
+                    }
+                }
+                session.status = status;
+            }
             Event::Ready => session.status.armed = true,
             Event::ShotStarted => {}
             Event::Shot(shot) => session.last_shot = Some(shot),
@@ -396,8 +426,11 @@ impl AppState {
     /// Touches neither the user's settings nor real cameras.
     pub fn for_tests(simulated_cameras: usize) -> Self {
         let (events, _rx) = broadcast::channel(EVENT_BUS_CAPACITY);
+        let cameras = Arc::new(Cameras::new(None, simulated_cameras, events.clone()));
+        let pose = Arc::new(PoseService::new(cameras.clone(), true));
         Self(Arc::new(Inner {
-            cameras: Arc::new(Cameras::new(None, simulated_cameras, events.clone())),
+            cameras,
+            pose,
             events,
             session: RwLock::new(None),
             sim: trakr_openconnect::Config::default(),
