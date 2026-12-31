@@ -268,6 +268,22 @@ async fn pose_uses_the_golfers_hand() {
     )
     .await;
     wait_for_hand(&app, "left").await;
+
+    // A routine status with an unchanged hand leaves pose's own setting alone.
+    let right = Some(json!({"handedness": "right"}));
+    call(&app, "PATCH", "/v1/pose", right).await;
+    call(&app, "POST", "/v1/session/arm", None).await;
+    for _ in 0..100 {
+        let (_, session) = call(&app, "GET", "/v1/session", None).await;
+        if session["status"]["armed"] == true {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        call(&app, "GET", "/v1/pose", None).await.1["handedness"],
+        "right"
+    );
 }
 
 async fn wait_for_hand(app: &Router, hand: &str) {

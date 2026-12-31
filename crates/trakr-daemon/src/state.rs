@@ -269,14 +269,21 @@ impl AppState {
         let mut guard = self.0.session.write().await;
         *guard = Some(Session {
             device: None,
-            status: DeviceStatus::default(),
+            status: DeviceStatus {
+                handedness: Some(if right_handed {
+                    trakr_core::Handedness::Right
+                } else {
+                    trakr_core::Handedness::Left
+                }),
+                ..Default::default()
+            },
             last_shot: None,
             commands: commands_tx,
             driver_task,
             sim_task,
             tracker_task,
         });
-        // The device may not report its hand until something changes.
+        // Later changes, including the simulator's, arrive as a status.
         self.set_pose_hand(right_handed);
         info!("session started");
         Ok(())

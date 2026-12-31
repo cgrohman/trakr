@@ -31,11 +31,24 @@ WORK="$(mktemp -d "$DATA_DIR/.install.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 trap 'exit 1' HUP INT TERM
 
+matches() { # FILE SHA256
+  python3 - "$1" "$2" <<'EOF_SHA'
+import hashlib, sys
+digest = hashlib.sha256()
+with open(sys.argv[1], "rb") as f:
+    for chunk in iter(lambda: f.read(1 << 20), b""):
+        digest.update(chunk)
+sys.exit(digest.hexdigest() != sys.argv[2])
+EOF_SHA
+}
+
+# download_model NAME SHA256 URL: the sum is of the unpacked .onnx file.
 download_model() {
   NAME="$1"
-  URL="$2"
+  SHA="$2"
+  URL="$3"
   DEST="$MODELS/$NAME"
-  if [ -f "$DEST" ]; then
+  if [ -f "$DEST" ] && matches "$DEST" "$SHA"; then
     echo "Already present: $DEST"
     return
   fi
@@ -49,6 +62,7 @@ with zipfile.ZipFile(src) as z:
     with z.open(onnx) as fin, open(dst, "wb") as fout:
         shutil.copyfileobj(fin, fout)
 EOF_UNZIP
+  matches "$WORK/$NAME" "$SHA" || { echo "error: checksum mismatch, refusing to install $NAME" >&2; exit 1; }
   mv "$WORK/$NAME" "$DEST"
   rm -f "$WORK/model.zip"
   echo "Installed $DEST"
@@ -78,15 +92,10 @@ download_libs() {
   else
     curl -fsSL "$URL" -o "$WORK/wheel"
   fi
-  python3 - "$WORK/wheel" "$SHA" "$RUNTIME" "$WORK" "$DONE" <<'EOF_LIBS'
-import hashlib, os, re, shutil, sys, zipfile
-wheel, want, runtime, work, done = sys.argv[1:]
-digest = hashlib.sha256()
-with open(wheel, "rb") as f:
-    for chunk in iter(lambda: f.read(1 << 20), b""):
-        digest.update(chunk)
-if digest.hexdigest() != want:
-    sys.exit(f"error: checksum mismatch, refusing to install (got {digest.hexdigest()})")
+  matches "$WORK/wheel" "$SHA" || { echo "error: checksum mismatch, refusing to install $WHEEL" >&2; exit 1; }
+  python3 - "$WORK/wheel" "$RUNTIME" "$WORK" "$DONE" <<'EOF_LIBS'
+import os, re, shutil, sys, zipfile
+wheel, runtime, work, done = sys.argv[1:]
 names = []
 with zipfile.ZipFile(wheel) as z:
     for member in z.namelist():
@@ -110,10 +119,12 @@ EOF_LIBS
 
 download_model \
   "rtmpose-m-halpe26.onnx" \
+  26f3a19e61304a600dfb82d1001d41d24343b89fc70a33ffc84657e0b0bf2ecf \
   "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/rtmpose-m_simcc-body7_pt-body7-halpe26_700e-256x192-4d3e73dd_20230605.zip"
 
 download_model \
   "yolox-tiny.onnx" \
+  ceb11c07298f95c50d7c5abeb906d03340c85f23aa79e3e66966e7fb6c307250 \
   "https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/yolox_tiny_8xb8-300e_humanart-6f3252f9.zip"
 
 if [ "$(uname -s)-$(uname -m)" != "Linux-x86_64" ]; then

@@ -326,6 +326,7 @@ function showPage() {
     $(`tab-${name}`).setAttribute("aria-current", name === page ? "page" : "false");
   }
   render();
+  refreshPose(); // The golfer's hand may have been changed on the other page.
 }
 
 for (const view of VIEWS) {
@@ -443,6 +444,5 @@ window.addEventListener("keydown", (ev) => {
 
 showPage();
 refreshCameras();
-refreshPose();
 setInterval(refreshCameras, 1000);
 

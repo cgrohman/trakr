@@ -99,6 +99,11 @@ impl PoseService {
         }
     }
 
+    #[cfg(test)]
+    pub fn use_estimator(&self, estimator: Arc<dyn PoseEstimator>) {
+        *lock(&self.estimator) = Some(Ok(estimator));
+    }
+
     pub fn is_enabled(&self) -> bool {
         self.enabled.load(Ordering::Relaxed)
     }
@@ -322,11 +327,11 @@ fn run_loop(
                 continue;
             };
             let (already_seen, hint_bbox) = {
-                let map = lock(&per_camera);
-                match map.get(&id) {
-                    Some(c) => (c.last_sequence == Some(frame.sequence), c.tracked_bbox),
-                    None => (false, None),
-                }
+                // Marked before the work, so a frame that fails is not retried.
+                let mut map = lock(&per_camera);
+                let c = map.entry(id.clone()).or_default();
+                let previous = c.last_sequence.replace(frame.sequence);
+                (previous == Some(frame.sequence), c.tracked_bbox)
             };
             if already_seen {
                 continue;
@@ -352,7 +357,6 @@ fn run_loop(
 
             let mut map = lock(&per_camera);
             let state = map.entry(id).or_default();
-            state.last_sequence = Some(frame.sequence);
             match bbox_from_pose(&raw) {
                 Some(b) => {
                     state.tracked_bbox = Some(b);

@@ -2,7 +2,7 @@
 //! caller never has to poll to find out whether something worked.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
@@ -24,9 +24,9 @@ use crate::state::AppState;
 /// Frames sent but not yet acknowledged. Two keeps the pipe busy without
 /// letting old frames queue up in socket buffers.
 const MAX_IN_FLIGHT: u32 = 2;
-/// With pose on, how long to wait for a picture with its pose before showing
-/// plain video instead, so a stuck model never freezes the view.
-const POSE_WAIT: Duration = Duration::from_millis(100);
+/// Without a new pose for this long, show plain video, so a stuck model never
+/// freezes the view. Far longer than the slowest inference seen (0.2 s).
+const POSE_STALLED: Duration = Duration::from_secs(1);
 /// A viewer that stops acknowledging this long is gone.
 const VIEWER_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -221,14 +221,19 @@ async fn stream(
 /// What to show next. With pose on, that is the newest picture the model has
 /// finished, together with its own pose: drawing a pose over a newer picture
 /// makes the skeleton trail the golfer. The cost is the inference time in delay.
+///
+/// Plain video plays until the first pose arrives, and again if poses stop.
 struct Views {
     frames: watch::Receiver<Option<Arc<Frame>>>,
     pose: Arc<PoseService>,
     pose_updates: watch::Receiver<()>,
     camera_id: String,
-    /// Results from before this viewer connected may be from an earlier run.
-    opened_ns: u64,
     shown_ns: u64,
+    /// The newest result seen, shown or not. Starts at the time this viewer
+    /// connected: anything older may be from an earlier run.
+    pose_ns: u64,
+    /// Until when to hold plain video back because poses are arriving.
+    pose_until: Option<Instant>,
 }
 
 impl Views {
@@ -243,39 +248,40 @@ impl Views {
             pose_updates: pose.updates(),
             pose,
             camera_id,
-            opened_ns: now_ns(),
             shown_ns: 0,
+            pose_ns: now_ns(),
+            pose_until: None,
         }
     }
 
-    /// `None` once the camera is off. Cancel safe.
+    /// `None` once the camera is off. Cancel safe: progress is kept in `self`.
     async fn next(&mut self) -> Option<(Arc<Frame>, Option<Arc<PoseOverlay>>)> {
-        if self.pose.is_enabled() {
-            if let Ok(overlay) = tokio::time::timeout(POSE_WAIT, self.next_pose()).await {
-                self.shown_ns = overlay.captured_ns;
-                return Some((overlay.frame.clone(), Some(overlay)));
-            }
-        }
         loop {
-            self.frames.changed().await.ok()?;
-            let frame = self.frames.borrow_and_update().clone()?;
-            // Never step back to a picture already shown with its pose.
-            if frame.captured_ns > self.shown_ns {
-                self.shown_ns = frame.captured_ns;
-                return Some((frame, None));
-            }
-        }
-    }
-
-    async fn next_pose(&mut self) -> Arc<PoseOverlay> {
-        loop {
-            if let Some(overlay) = self.pose.latest(&self.camera_id) {
-                if overlay.captured_ns > self.shown_ns.max(self.opened_ns) {
-                    return overlay;
+            // `latest` has nothing while pose is off.
+            let result = self.pose.latest(&self.camera_id);
+            if let Some(overlay) = result.filter(|o| o.captured_ns > self.pose_ns) {
+                // Even one too old to show, because plain video got ahead of it,
+                // means the next is on its way: hold plain video back for that.
+                self.pose_ns = overlay.captured_ns;
+                self.pose_until = Some(Instant::now() + POSE_STALLED);
+                if overlay.captured_ns > self.shown_ns {
+                    self.shown_ns = overlay.captured_ns;
+                    return Some((overlay.frame.clone(), Some(overlay)));
                 }
             }
-            if self.pose_updates.changed().await.is_err() {
-                std::future::pending::<()>().await;
+            if !self.pose.is_enabled() || self.pose_until.is_some_and(|t| Instant::now() >= t) {
+                self.pose_until = None;
+            }
+            tokio::select! {
+                Ok(()) = self.pose_updates.changed() => {}
+                changed = self.frames.changed() => {
+                    changed.ok()?;
+                    let frame = self.frames.borrow_and_update().clone()?;
+                    if self.pose_until.is_none() && frame.captured_ns > self.shown_ns {
+                        self.shown_ns = frame.captured_ns;
+                        return Some((frame, None));
+                    }
+                }
             }
         }
     }
@@ -329,40 +335,131 @@ fn encode(frame: &Frame, overlay: Option<&PoseOverlay>) -> Result<Vec<u8>, Captu
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use trakr_pose::{PoseError, PoseEstimator, SimulatedPose};
+    use trakr_swing::Pose;
+
     use super::*;
+
+    /// Takes `delay` per picture, and fails after `works_for` of them.
+    struct Slow {
+        delay: Duration,
+        works_for: u32,
+        done: AtomicU32,
+        pose: SimulatedPose,
+    }
+
+    impl PoseEstimator for Slow {
+        fn model_name(&self) -> &str {
+            "slow"
+        }
+        fn backend(&self) -> &str {
+            "test"
+        }
+        fn estimate(
+            &self,
+            rgb: &[u8],
+            width: u32,
+            height: u32,
+            hint: Option<[f32; 4]>,
+        ) -> trakr_pose::Result<Pose> {
+            std::thread::sleep(self.delay);
+            if self.done.fetch_add(1, Ordering::Relaxed) >= self.works_for {
+                return Err(PoseError::Inference("broken".into()));
+            }
+            self.pose.estimate(rgb, width, height, hint)
+        }
+    }
+
+    async fn streaming(estimator: Option<Slow>) -> (AppState, Views) {
+        let state = AppState::for_tests(1);
+        if let Some(estimator) = estimator {
+            state.0.pose.use_estimator(Arc::new(estimator));
+        }
+        blocking(&state, |c| c.start("simulated-1")).await.unwrap();
+        let frames = state.0.cameras.frames("simulated-1").unwrap();
+        let views = Views::new(frames, state.0.pose.clone(), "simulated-1".into());
+        (state, views)
+    }
+
+    async fn pose(state: &AppState, on: bool) {
+        blocking_pose(state, move |p| p.set_enabled(on))
+            .await
+            .unwrap();
+    }
+
+    /// Shows `count` pictures, checks they move forward and match their poses,
+    /// and returns which had one.
+    async fn show(views: &mut Views, count: usize) -> Vec<bool> {
+        let mut posed = Vec::new();
+        for _ in 0..count {
+            let before = views.shown_ns;
+            let (frame, overlay) = views.next().await.unwrap();
+            assert!(frame.captured_ns > before, "video must not step back");
+            if let Some(o) = &overlay {
+                assert_eq!(o.sequence, frame.sequence, "pose from another picture");
+            }
+            posed.push(overlay.is_some());
+        }
+        posed
+    }
+
+    async fn first_pose(views: &mut Views) {
+        for _ in 0..200 {
+            if show(views, 1).await[0] {
+                return;
+            }
+        }
+        panic!("no pose was ever shown");
+    }
 
     #[tokio::test]
     async fn every_picture_is_shown_with_its_own_pose() {
-        let state = AppState::for_tests(1);
-        let id = "simulated-1".to_string();
-        let start_id = id.clone();
-        blocking(&state, move |c| c.start(&start_id)).await.unwrap();
-        blocking_pose(&state, |p| p.set_enabled(true))
-            .await
-            .unwrap();
-        let frames = state.0.cameras.frames(&id).unwrap();
-        let mut views = Views::new(frames, state.0.pose.clone(), id);
+        let (state, mut views) = streaming(None).await;
+        assert_eq!(show(&mut views, 5).await, [false; 5]);
 
-        let mut shown = None;
-        let mut with_pose = 0;
-        for _ in 0..30 {
-            let (frame, overlay) = views.next().await.unwrap();
-            assert!(shown < Some(frame.sequence), "pictures only move forward");
-            shown = Some(frame.sequence);
-            if let Some(overlay) = overlay {
-                assert_eq!(overlay.sequence, frame.sequence);
-                with_pose += 1;
-            }
-        }
-        assert!(with_pose > 20, "only {with_pose} of 30 had a pose");
+        pose(&state, true).await;
+        let posed = show(&mut views, 40).await;
+        let first = posed.iter().position(|p| *p).expect("no pose was shown");
+        assert!(posed[first..].iter().all(|p| *p), "{posed:?}");
 
-        blocking_pose(&state, |p| p.set_enabled(false))
-            .await
-            .unwrap();
-        let (frame, overlay) = views.next().await.unwrap();
-        assert!(overlay.is_none() && shown < Some(frame.sequence));
+        pose(&state, false).await;
+        assert!(!show(&mut views, 5).await[4]);
 
         blocking(&state, |c| c.stop("simulated-1")).await.unwrap();
         while views.next().await.is_some() {}
+    }
+
+    #[tokio::test]
+    async fn a_slow_model_does_not_make_the_skeleton_flicker() {
+        let (state, mut views) = streaming(Some(Slow {
+            delay: Duration::from_millis(150),
+            works_for: u32::MAX,
+            done: AtomicU32::new(0),
+            pose: SimulatedPose::new(),
+        }))
+        .await;
+        pose(&state, true).await;
+        // Plain video plays until the first pose, then every picture has one.
+        first_pose(&mut views).await;
+        assert_eq!(show(&mut views, 8).await, [true; 8]);
+    }
+
+    #[tokio::test]
+    async fn video_carries_on_when_the_model_breaks() {
+        let (state, mut views) = streaming(Some(Slow {
+            delay: Duration::from_millis(5),
+            works_for: 20,
+            done: AtomicU32::new(0),
+            pose: SimulatedPose::new(),
+        }))
+        .await;
+        pose(&state, true).await;
+        first_pose(&mut views).await;
+        let started = Instant::now();
+        let posed = show(&mut views, 60).await;
+        assert!(posed.ends_with(&[false; 30]), "{posed:?}");
+        assert!(started.elapsed() < Duration::from_secs(4));
     }
 }
