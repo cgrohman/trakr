@@ -34,6 +34,11 @@ connected, both return `200` rather than erroring.
 | PUT/DELETE | `/v1/players/{name}/clubs/{club}` | Set / remove one club's carry distance in a player's bag |
 | GET | `/v1/settings` | Current chipping settings (persisted to disk) |
 | POST | `/v1/settings` | Partial update; applies live, no reconnect needed |
+| GET | `/v1/cameras` | Cameras with role and state |
+| GET/PATCH | `/v1/cameras/{id}` | One camera in full / set `role`, `mode`, `controls` |
+| POST | `/v1/cameras/{id}/start`, `/stop` | Turn on (returns once video flows) / off |
+| GET | `/v1/cameras/{id}/snapshot` | Newest frame as JPEG |
+| GET | `/v1/cameras/{id}/stream` | Live video (WebSocket) |
 | GET | `/v1/events` | Server-Sent Events stream of everything the session does |
 
 ## Errors
@@ -46,7 +51,7 @@ human or an agent that doesn't already know the fix.
 
 `GET /v1/events` is a standard `text/event-stream`. Each event's `event:`
 line is one of `discovered`, `connected`, `disconnected`, `status`, `ready`,
-`shot_started`, `shot`, `misread`, `error`; `data:` is the JSON body with a
+`shot_started`, `shot`, `misread`, `error`, `camera`; `data:` is the JSON body with a
 matching `"type"` field, straight off `trakr_core::Event`. Consume it with
 any SSE/EventSource client, or from a shell:
 
@@ -54,7 +59,35 @@ any SSE/EventSource client, or from a shell:
 curl -N http://127.0.0.1:7011/v1/events
 ```
 
+## Cameras
+
+Linux only. Two cameras can watch a swing, one per role: `face_on` and
+`down_the_line`. Roles, modes and controls are saved; whether a camera is on is
+not, so a camera only ever turns on because someone asked. Taking a role that
+another camera holds swaps the two.
+
+Camera calls return the camera as it is afterwards, so there is nothing to poll:
+
+```sh
+curl -s http://127.0.0.1:7011/v1/cameras | jq
+curl -s -X POST http://127.0.0.1:7011/v1/cameras/ps4/start | jq .state
+curl -s http://127.0.0.1:7011/v1/cameras/ps4/snapshot -o ps4.jpg
+curl -s -X PATCH http://127.0.0.1:7011/v1/cameras/ps4 -H 'content-type: application/json' -d '{"role":"down_the_line"}'
+```
+
+The viewer is the Cameras page of the desktop app, and is also served at
+http://127.0.0.1:7011/#cameras. `TRAKR_SIMULATED_CAMERAS=2 trakr serve` replaces
+the real cameras with test patterns.
+
+## Browsers
+
+There is no login, so requests from web pages are refused unless the page is
+trakr's own (`403 origin_not_allowed`). Programs such as curl are unaffected.
+
 ## Driving it as an agent
+
+The skill in `.claude/skills/trakr` covers the workflow.
+
 
 A full session from a cold start:
 
@@ -126,3 +159,11 @@ numbers (see `docs/skytrak-protocol/shot-data.md`); decoding those into a
 `shot` event is not implemented. A real ball strike currently surfaces as a
 `misread` event so you know something happened. Discovery, connect, arm,
 disarm, and status are confirmed against real hardware.
+
+### Live pose & address guides
+
+- `GET /v1/pose` — returns `{ enabled, handedness, available, backend, model, help? }`.
+- `PATCH /v1/pose` — `{ "enabled": true | false }` turns live pose inference on or off. When enabled, the WebSocket at `/v1/cameras/{id}/stream` sends each picture once its pose is ready, with that picture's own `pose` object (`pose.keypoints`, `metrics`, `address`, `role`, `handedness`) in the JSON header. Plain video, without `pose`, plays until the first pose arrives and again if none arrives for a second.
+- `PATCH /v1/pose` — `{ "handedness": "right" | "left" }` sets which side of the body leads. A connected launch monitor sets this whenever its own hand changes; use this call when there is none. Changing it clears an address locked for the other hand.
+- `POST /v1/cameras/{id}/address` — locks the camera's current detected pose as the address reference (enables live posture/sway/tush-line deltas and reference guides).
+- `DELETE /v1/cameras/{id}/address` — clears the locked address reference.

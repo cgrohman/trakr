@@ -15,15 +15,19 @@
 //! never panics, but a temp dir isn't guaranteed to survive between runs, so
 //! persistence would be unreliable if an Android target is ever added.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use trakr_core::ChipSettings;
 
 fn settings_path() -> PathBuf {
+    config_file("settings.json")
+}
+
+pub fn config_file(name: &str) -> PathBuf {
     dirs::config_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("trakr")
-        .join("settings.json")
+        .join(name)
 }
 
 /// Returns `None` if there's no settings file yet, or it's unreadable.
@@ -45,15 +49,19 @@ pub fn load() -> Option<ChipSettings> {
 /// Best-effort: a failed save is logged, not fatal -- the setting still
 /// takes effect for the running process, it just won't survive a restart.
 pub fn save(settings: &ChipSettings) {
-    let path = settings_path();
+    write_json(&settings_path(), settings);
+}
+
+/// Replaces the file in one step, so a crash never leaves half a file.
+pub fn write_json(path: &Path, value: &impl serde::Serialize) {
     let result: std::io::Result<()> = (|| {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let json = serde_json::to_string_pretty(settings)?;
+        let json = serde_json::to_string_pretty(value)?;
         let tmp = path.with_extension("json.tmp");
         std::fs::write(&tmp, json)?;
-        std::fs::rename(&tmp, &path)?;
+        std::fs::rename(&tmp, path)?;
         Ok(())
     })();
     match result {

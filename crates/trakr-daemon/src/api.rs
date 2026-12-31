@@ -2,7 +2,8 @@ use std::convert::Infallible;
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{FromRequest, Path, Query, State};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::IntoResponse;
 use axum::routing::{get, post, put};
@@ -10,7 +11,7 @@ use axum::{Json, Router};
 use serde_json::json;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use tower_http::trace::TraceLayer;
 use trakr_core::{BallData, Command, Confidence, Handedness, Shot, ShotMode};
 
@@ -39,14 +40,51 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/clubs", get(list_clubs))
         .route("/v1/settings", get(get_settings).post(post_settings))
         .route("/v1/events", get(events))
+        .merge(crate::camera_api::routes())
+        .merge(crate::viewer::routes())
+        .fallback(|| async {
+            err(
+                404,
+                "no_such_route",
+                "nothing at this address. GET /v1/openapi.json lists every endpoint",
+            )
+        })
+        .method_not_allowed_fallback(|| async {
+            err(
+                405,
+                "method_not_allowed",
+                "this endpoint exists but not with this method. See GET /v1/openapi.json",
+            )
+        })
+        .layer(axum::middleware::from_fn(crate::guard::own_pages_only))
         .layer(
             CorsLayer::new()
-                .allow_origin(Any)
+                .allow_origin(AllowOrigin::predicate(|origin, parts| {
+                    crate::guard::cors_origin_allowed(origin, &parts.headers)
+                }))
                 .allow_methods(Any)
                 .allow_headers(Any),
         )
         .layer(TraceLayer::new_for_http())
         .with_state(state)
+}
+
+/// `Json`, but a malformed body gets the documented error format.
+pub(crate) struct ApiJson<T>(pub T);
+
+impl<T, S> FromRequest<S> for ApiJson<T>
+where
+    Json<T>: FromRequest<S, Rejection = JsonRejection>,
+    S: Send + Sync,
+{
+    type Rejection = axum::response::Response;
+
+    async fn from_request(req: axum::extract::Request, state: &S) -> Result<Self, Self::Rejection> {
+        match Json::<T>::from_request(req, state).await {
+            Ok(Json(v)) => Ok(Self(v)),
+            Err(e) => Err(err(e.status().as_u16(), "invalid_request", &e.body_text())),
+        }
+    }
 }
 
 async fn health() -> impl IntoResponse {
@@ -105,7 +143,7 @@ async fn get_session(State(state): State<AppState>) -> impl IntoResponse {
 
 async fn post_session(
     State(state): State<AppState>,
-    Json(req): Json<ConnectRequest>,
+    ApiJson(req): ApiJson<ConnectRequest>,
 ) -> impl IntoResponse {
     let (name, address) = (req.name.clone(), req.address);
     if state
@@ -145,7 +183,10 @@ struct ModeBody {
     mode: String,
 }
 
-async fn set_mode(State(state): State<AppState>, Json(body): Json<ModeBody>) -> impl IntoResponse {
+async fn set_mode(
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<ModeBody>,
+) -> impl IntoResponse {
     let mode = match body.mode.as_str() {
         "normal" => ShotMode::Normal,
         "putting" => ShotMode::Putting,
@@ -166,7 +207,10 @@ struct HandBody {
     hand: String,
 }
 
-async fn set_hand(State(state): State<AppState>, Json(body): Json<HandBody>) -> impl IntoResponse {
+async fn set_hand(
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<HandBody>,
+) -> impl IntoResponse {
     let hand = match body.hand.as_str() {
         "right" => Handedness::Right,
         "left" => Handedness::Left,
@@ -200,7 +244,10 @@ struct ShotBody {
 /// Fires a synthetic shot into the current session, as if a device had just
 /// measured one. Only works on a `kind: "simulated"` session -- real
 /// hardware reports its own shots, it can't be told to fake one.
-async fn fire_shot(State(state): State<AppState>, Json(body): Json<ShotBody>) -> impl IntoResponse {
+async fn fire_shot(
+    State(state): State<AppState>,
+    ApiJson(body): ApiJson<ShotBody>,
+) -> impl IntoResponse {
     match state.snapshot().await {
         None => {
             return err(
@@ -292,7 +339,7 @@ fn default_true() -> bool {
 
 async fn create_player(
     State(state): State<AppState>,
-    Json(body): Json<CreatePlayerBody>,
+    ApiJson(body): ApiJson<CreatePlayerBody>,
 ) -> impl IntoResponse {
     let name = body.name.trim().to_string();
     if name.is_empty() {
@@ -336,7 +383,7 @@ struct ClubCarryBody {
 async fn set_club(
     State(state): State<AppState>,
     Path((name, club)): Path<(String, String)>,
-    Json(body): Json<ClubCarryBody>,
+    ApiJson(body): ApiJson<ClubCarryBody>,
 ) -> impl IntoResponse {
     match state.set_club_carry(&name, &club, body.carry_yd).await {
         Ok(player) => Json(player).into_response(),
@@ -366,7 +413,7 @@ async fn get_settings(State(state): State<AppState>) -> impl IntoResponse {
 
 async fn post_settings(
     State(state): State<AppState>,
-    Json(body): Json<serde_json::Value>,
+    ApiJson(body): ApiJson<serde_json::Value>,
 ) -> impl IntoResponse {
     let Some(obj) = body.as_object() else {
         return err(422, "invalid_body", "expected a JSON object");
@@ -438,10 +485,11 @@ fn event_type(ev: &trakr_core::Event) -> &'static str {
         trakr_core::Event::Shot(_) => "shot",
         trakr_core::Event::Misread { .. } => "misread",
         trakr_core::Event::Error { .. } => "error",
+        trakr_core::Event::Camera(_) => "camera",
     }
 }
 
-fn err(status: u16, error: &str, help: &str) -> axum::response::Response {
+pub(crate) fn err(status: u16, error: &str, help: &str) -> axum::response::Response {
     let code = axum::http::StatusCode::from_u16(status)
         .unwrap_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR);
     (code, Json(json!({ "error": error, "help": help }))).into_response()

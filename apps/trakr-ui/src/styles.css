@@ -363,3 +363,93 @@ select {
   font-family: var(--mono);
 }
 .broadcast-input::placeholder { color: var(--text-dim); }
+
+/* --- Pages and cameras --- */
+
+.header-left { display: flex; align-items: center; gap: 24px; }
+nav { display: flex; gap: 4px; }
+nav a {
+  color: var(--text-dim);
+  text-decoration: none;
+  font-size: 13px;
+  padding: 6px 10px;
+  border-radius: 6px;
+}
+nav a:hover { color: var(--text); }
+nav a[aria-current="page"] { color: var(--text); background: #232733; }
+
+.camera-indicator { color: var(--red); border-color: var(--red); background: transparent; }
+
+.cameras {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.camera-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.camera-tile select { max-width: 200px; }
+.camera-frame {
+  aspect-ratio: 16 / 10;
+  background: #000;
+  border-radius: 8px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.camera-frame canvas { width: 100%; height: 100%; object-fit: contain; }
+.camera-message { color: var(--text-dim); font-size: 13px; padding: 20px; text-align: center; line-height: 1.5; }
+.camera-error { color: var(--red); font-size: 13px; }
+.camera-stats {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-dim);
+  min-height: 18px;
+  margin: 8px 0;
+}
+.camera-tile summary { cursor: pointer; font-size: 13px; color: var(--text-dim); }
+.camera-settings { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; }
+
+.camera-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.overlay-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.pose-badge {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-dim);
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #1b1f2a;
+}
+.layer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-dim);
+  cursor: pointer;
+  user-select: none;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #1b1f2a;
+}
+.layer-chip:hover { color: var(--text); }
+.camera-frame canvas.drawing { cursor: crosshair; touch-action: none; }

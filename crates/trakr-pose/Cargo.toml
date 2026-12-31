@@ -1,0 +1,16 @@
+[package]
+name = "trakr-pose"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+[dependencies]
+dirs = { workspace = true }
+ort = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+trakr-swing = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
