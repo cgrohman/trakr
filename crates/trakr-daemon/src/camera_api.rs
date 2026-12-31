@@ -222,7 +222,7 @@ async fn stream(
 /// finished, together with its own pose: drawing a pose over a newer picture
 /// makes the skeleton trail the golfer. The cost is the inference time in delay.
 ///
-/// Plain video plays until the first pose arrives, and again if poses stop.
+/// Plain video plays while nobody is in view, and if poses stop arriving.
 struct Views {
     frames: watch::Receiver<Option<Arc<Frame>>>,
     pose: Arc<PoseService>,
@@ -257,8 +257,9 @@ impl Views {
     /// `None` once the camera is off. Cancel safe: progress is kept in `self`.
     async fn next(&mut self) -> Option<(Arc<Frame>, Option<Arc<PoseOverlay>>)> {
         loop {
-            // `latest` has nothing while pose is off.
             let result = self.pose.latest(&self.camera_id);
+            // Nothing while pose is off or nobody is in view.
+            let expect_pose = result.is_some();
             if let Some(overlay) = result.filter(|o| o.captured_ns > self.pose_ns) {
                 // Even one too old to show, because plain video got ahead of it,
                 // means the next is on its way: hold plain video back for that.
@@ -269,7 +270,7 @@ impl Views {
                     return Some((overlay.frame.clone(), Some(overlay)));
                 }
             }
-            if !self.pose.is_enabled() || self.pose_until.is_some_and(|t| Instant::now() >= t) {
+            if !expect_pose || self.pose_until.is_some_and(|t| Instant::now() >= t) {
                 self.pose_until = None;
             }
             tokio::select! {
@@ -342,10 +343,12 @@ mod tests {
 
     use super::*;
 
-    /// Takes `delay` per picture, and fails after `works_for` of them.
+    /// Takes `delay` per picture. After `works_for` of them it fails, or if
+    /// `then_leaves`, finds nobody in view.
     struct Slow {
         delay: Duration,
         works_for: u32,
+        then_leaves: bool,
         done: AtomicU32,
         pose: SimulatedPose,
     }
@@ -363,9 +366,12 @@ mod tests {
             width: u32,
             height: u32,
             hint: Option<[f32; 4]>,
-        ) -> trakr_pose::Result<Pose> {
+        ) -> trakr_pose::Result<Option<Pose>> {
             std::thread::sleep(self.delay);
             if self.done.fetch_add(1, Ordering::Relaxed) >= self.works_for {
+                if self.then_leaves {
+                    return Ok(None);
+                }
                 return Err(PoseError::Inference("broken".into()));
             }
             self.pose.estimate(rgb, width, height, hint)
@@ -436,6 +442,7 @@ mod tests {
         let (state, mut views) = streaming(Some(Slow {
             delay: Duration::from_millis(150),
             works_for: u32::MAX,
+            then_leaves: false,
             done: AtomicU32::new(0),
             pose: SimulatedPose::new(),
         }))
@@ -451,6 +458,7 @@ mod tests {
         let (state, mut views) = streaming(Some(Slow {
             delay: Duration::from_millis(5),
             works_for: 20,
+            then_leaves: false,
             done: AtomicU32::new(0),
             pose: SimulatedPose::new(),
         }))
@@ -461,5 +469,35 @@ mod tests {
         let posed = show(&mut views, 60).await;
         assert!(posed.ends_with(&[false; 30]), "{posed:?}");
         assert!(started.elapsed() < Duration::from_secs(4));
+    }
+
+    #[tokio::test]
+    async fn an_empty_view_plays_at_full_speed() {
+        let (state, mut views) = streaming(Some(Slow {
+            delay: Duration::from_millis(30),
+            works_for: 10,
+            then_leaves: true,
+            done: AtomicU32::new(0),
+            pose: SimulatedPose::new(),
+        }))
+        .await;
+        pose(&state, true).await;
+        first_pose(&mut views).await;
+        // The golfer walks off. The skeleton goes, and video does not wait for it.
+        let mut longest = Duration::ZERO;
+        let mut plain = 0;
+        for _ in 0..100 {
+            let started = Instant::now();
+            if show(&mut views, 1).await[0] {
+                plain = 0;
+            } else {
+                plain += 1;
+            }
+            longest = longest.max(started.elapsed());
+        }
+        assert!(plain > 60, "only the last {plain} of 100 were plain");
+        assert!(longest < POSE_STALLED / 2, "video stopped for {longest:?}");
+        let gone = blocking_pose(&state, |p| p.lock_address("simulated-1")).await;
+        assert_eq!(gone.unwrap_err().code, "no_pose_yet");
     }
 }
