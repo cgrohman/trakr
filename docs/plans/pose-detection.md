@@ -194,7 +194,8 @@ runs from recorded clips through the replay source, so CI needs no camera or GPU
 - Two cameras, roles swappable; PS4 face-on is the starting default.
 - Linux only for camera features; personal, local use.
 
-Open: whether the space allows both positions at 2 to 3 m.
+Open: whether the space allows both [camera positions](../simulator-area.md).
+The face-on camera needs 2.3 m to the golfer, the webcam 2.85 m.
 
 ## Sources
 
