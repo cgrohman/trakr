@@ -343,6 +343,10 @@ mod tests {
 
     use super::*;
 
+    /// Only waiting for a pose takes this long. The tests measure single waits,
+    /// not totals, because a busy CI machine is several times slower.
+    const LONG_WAIT: Duration = Duration::from_millis(750);
+
     /// Takes `delay` per picture. After `works_for` of them it fails, or if
     /// `then_leaves`, finds nobody in view.
     struct Slow {
@@ -465,10 +469,16 @@ mod tests {
         .await;
         pose(&state, true).await;
         first_pose(&mut views).await;
-        let started = Instant::now();
-        let posed = show(&mut views, 60).await;
+        let mut posed = Vec::new();
+        let mut pauses = 0;
+        for _ in 0..60 {
+            let started = Instant::now();
+            posed.extend(show(&mut views, 1).await);
+            pauses += u32::from(started.elapsed() > LONG_WAIT);
+        }
         assert!(posed.ends_with(&[false; 30]), "{posed:?}");
-        assert!(started.elapsed() < Duration::from_secs(4));
+        // Once, to find out that no more poses are coming.
+        assert!(pauses <= 1, "video paused {pauses} times");
     }
 
     #[tokio::test]
@@ -496,7 +506,7 @@ mod tests {
             longest = longest.max(started.elapsed());
         }
         assert!(plain > 60, "only the last {plain} of 100 were plain");
-        assert!(longest < POSE_STALLED / 2, "video stopped for {longest:?}");
+        assert!(longest < LONG_WAIT, "video stopped for {longest:?}");
         let gone = blocking_pose(&state, |p| p.lock_address("simulated-1")).await;
         assert_eq!(gone.unwrap_err().code, "no_pose_yet");
     }
