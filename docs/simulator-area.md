@@ -28,11 +28,11 @@ Positions are the lens, for a golfer up to about 1.8 m tall.
 |---|---|---|
 | Camera | PS4, 120 fps | C920 webcam, 30 fps |
 | X | +2.0 m | -0.4 m, in line with the hands |
-| Y | 0, level with the ball | -3.5 m |
+| Y | 0, level with the ball | -3.1 m |
 | Z | 0.95 m, about belt height | 0.95 m, about belt height |
 | Points | -X, straight at the chest | +Y, straight at the net |
 | Tilt | 2 degrees up | 2 degrees up |
-| Distance to golfer | 2.8 m | 3.4 m |
+| Distance to golfer | 2.8 m | 3.0 m |
 | Closest that fits the whole swing | 2.3 m | 2.85 m |
 
 - **Square and level matter most.** Turning or tilting a camera skews every angle
@@ -66,9 +66,9 @@ SkyTrak. Replace each with a tape measurement and mark it measured.
 | Ball to front edge of mat | 0.55 m | estimate |
 | Ball to SkyTrak | 0.33 m right | its nominal distance |
 | Ball to white cabinet | 1.35 m left | estimate; check backswing room |
-| Ball to left wall | 2.6 m | estimate |
-| Ball to right wall or door | 2.7 m | estimate |
-| Clear space behind the ball | 3.9 m | estimate |
+| Ball to left wall | 3.4 m | estimate |
+| Ball to garage door, on the right | 2.7 m | estimate; the side is confirmed |
+| Clear space behind the ball | 3.4 m | estimate; limits how far back the webcam goes |
 | Ceiling | | unknown |
 | Cori's height | 1.8 m | estimate |
 
