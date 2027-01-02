@@ -5,8 +5,8 @@ same names and axes: the design "Golf simulator area" in Cori's Pi workspace.
 
 ## Golfer
 
-**Cori plays right-handed.** Facing the net, he stands left of the ball and faces
-right. His left side leads (nearest the net); his right side trails.
+**Cori plays right-handed.** Facing the net, that means standing left of the ball and
+facing right. The left side leads (nearest the net); the right side trails.
 
 ## Directions
 
@@ -18,7 +18,7 @@ Everything is measured from the **ball**, on top of the mat.
 | X, sideways (as seen facing the net) | right | left |
 | Z, up | above the mat | |
 
-"2 m right" means +2 m X. Say "golfer's left" when you mean his body.
+"2 m right" means +2 m X. Say "golfer's left" when you mean the body.
 
 ## Camera positions
 
@@ -27,10 +27,10 @@ Positions are the lens, for a golfer up to about 1.8 m tall.
 | | Face-on | Down the line |
 |---|---|---|
 | Camera | PS4, 120 fps | C920 webcam, 30 fps |
-| X | +2.0 m | -0.4 m, in line with his hands |
+| X | +2.0 m | -0.4 m, in line with the hands |
 | Y | 0, level with the ball | -3.5 m |
 | Z | 0.95 m, about belt height | 0.95 m, about belt height |
-| Points | -X, straight at his chest | +Y, straight at the net |
+| Points | -X, straight at the chest | +Y, straight at the net |
 | Tilt | 2 degrees up | 2 degrees up |
 | Distance to golfer | 2.8 m | 3.4 m |
 | Closest that fits the whole swing | 2.3 m | 2.85 m |
